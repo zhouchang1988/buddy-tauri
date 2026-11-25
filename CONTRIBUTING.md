@@ -30,8 +30,9 @@ pnpm tauri:dev        # 完整开发模式（Rust 后端 + 前端 HMR）
 | `pnpm test` | 前端单元测试（vitest run tests/unit） |
 | `pnpm test:rust` | Rust 单元测试（cargo test --manifest-path src-tauri/Cargo.toml） |
 | `pnpm typecheck` | TypeScript 类型检查 |
-| `pnpm tauri build` | 构建应用包 |
-| `pnpm dist` | 构建 + DMG（tauri build 的别名） |
+| `pnpm dist` | 构建 .app + DMG，成功后自动清理中间文件（`BUDDY_KEEP_BUILD_CACHE=1` 跳过） |
+| `pnpm tauri build` | 原始 tauri build，不自动清理 |
+| `pnpm clean` | 预演清理构建残留，`--yes` 删除，`--all` 连 .app/.dmg 一起删 |
 
 运行单个测试文件：
 

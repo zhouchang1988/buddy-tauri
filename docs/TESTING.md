@@ -27,7 +27,7 @@ cargo test --manifest-path src-tauri/Cargo.toml store     # 只跑 store 模块
 
 按模块过滤时可直接使用测试名关键字，例如 `cargo test --manifest-path src-tauri/Cargo.toml library`。
 
-## 二、前端单元测试（304 个，vitest）
+## 二、前端单元测试（324 个，vitest）
 
 ```bash
 pnpm test
@@ -35,11 +35,13 @@ pnpm test
 vitest run tests/unit
 ```
 
-27 个测试文件：
+29 个测试文件：
 
 - `tests/unit/bridge/tauri-bridge.test.ts` — 桥接层契约：mock `@tauri-apps/api`，验证 `window.buddy` / `window.api` 的 command 名、camelCase 参数、Agent/Library API 与事件订阅/退订
 - `tests/unit/renderer/`（25 个文件）— 组件、Composer/新建任务模型选择、Agent 更新、Skills/MCP、会话与主题相关行为
 - `tests/unit/format.test.ts` — 格式化、模型标签与恢复命令工具
+- `tests/unit/scripts/clean.test.ts` — `scripts/clean.sh` 在临时仓库夹具上的清理范围与安全拒绝路径
+- `tests/unit/scripts/build.test.ts` — `scripts/build.sh` 用假 tauri CLI 验证：成功才清理、失败保留现场、参数透传、清理被拒仅告警，以及 `dist*` 脚本映射
 
 前端改动需同时保证 `pnpm typecheck` 干净。
 

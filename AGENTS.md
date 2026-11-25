@@ -19,14 +19,18 @@ pnpm test                   # Frontend unit tests (vitest run tests/unit)
 pnpm vitest run tests/unit/renderer/sidebar.test.tsx  # Single test file
 pnpm test:rust              # Rust unit tests (cargo test --manifest-path src-tauri/Cargo.toml)
 pnpm typecheck              # tsc --noEmit
-pnpm tauri build            # Build app bundle
-pnpm dist                   # Build + DMG (alias of tauri build)
+pnpm tauri:build            # Build app bundle + DMG, then clean intermediates (scripts/build.sh)
+pnpm dist                   # Same as tauri:build
 pnpm dist:arm64             # aarch64 (Apple Silicon) DMG
 pnpm dist:intel             # x86_64 (Intel) DMG
 pnpm dist:universal         # Universal DMG (both arches; needs rustup targets aarch64/x86_64-apple-darwin)
+pnpm tauri build            # Raw tauri build, no automatic cleanup
+pnpm clean                  # Dry-run cleanup of build leftovers; `pnpm clean --yes` deletes, `--all` also drops .app/.dmg
 ```
 
-Both test suites must stay green: `cargo test` (512 tests) **and** `pnpm test` (304 tests).
+The `tauri:build`/`dist*` scripts go through `scripts/build.sh`: on success it runs `scripts/clean.sh --yes` (keeps release binaries, `.app`, final `.dmg`; deletes `target/debug`, release intermediates, `rw.*.dmg`, DMG tooling and `dist/`). A failed build keeps everything; a refused cleanup only warns. `BUDDY_KEEP_BUILD_CACHE=1` skips the cleanup.
+
+Both test suites must stay green: `cargo test` (512 tests) **and** `pnpm test` (324 tests).
 
 ## Architecture
 

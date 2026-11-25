@@ -49,9 +49,12 @@ pnpm tauri:dev        # 完整开发模式（Rust 后端 + 前端 HMR）
 pnpm test             # 前端单元测试 (vitest)
 pnpm test:rust        # Rust 单元测试 (cargo test --manifest-path src-tauri/Cargo.toml)
 pnpm typecheck        # 类型检查
-pnpm tauri build      # 构建应用包
-pnpm dist             # 构建 + DMG（tauri build 的别名）
+pnpm dist             # 构建 .app + DMG，成功后自动清理中间文件，只保留产物
+pnpm tauri build      # 原始 tauri build，不自动清理
+pnpm clean            # 预演清理构建残留；加 --yes 才真正删除
 ```
+
+`pnpm dist` / `pnpm tauri:build` 构建成功后会删除 `target/debug`、release 中间目录、临时 `rw.*.dmg` 和 `dist/`，因此下次构建、`pnpm tauri:dev` 或 `cargo test` 需要全量编译；设置 `BUDDY_KEEP_BUILD_CACHE=1` 可跳过清理。构建失败时不清理，便于排查。
 
 ## 架构
 
