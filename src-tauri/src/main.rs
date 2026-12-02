@@ -15,6 +15,12 @@ fn main() {
                 args[2..].to_vec(),
             ))
         }
+        Some("__cli") => {
+            std::process::exit(buddy_lib::buddy::cli::cli_main(&args[2..]))
+        }
+        Some(arg) if buddy_lib::buddy::cli::is_cli_invocation(arg) => {
+            std::process::exit(buddy_lib::buddy::cli::cli_main(&args[1..]))
+        }
         _ => buddy_lib::run(),
     }
 }

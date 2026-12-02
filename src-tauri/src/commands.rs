@@ -7,6 +7,7 @@
 //! maps onto the snake_case Rust parameters.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use serde::Serialize;
@@ -41,14 +42,14 @@ fn err<E: std::fmt::Display>(error: E) -> String {
 
 #[tauri::command]
 pub async fn buddy_get_agent_inventory(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
 ) -> CmdResult<AgentInventorySnapshot> {
     Ok(service.get_agent_inventory().await)
 }
 
 #[tauri::command]
 pub async fn buddy_refresh_local_agents(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     mode: Option<String>,
 ) -> CmdResult<AgentInventorySnapshot> {
     service
@@ -59,14 +60,14 @@ pub async fn buddy_refresh_local_agents(
 
 #[tauri::command]
 pub async fn buddy_get_agent_update_state(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
 ) -> CmdResult<AgentUpdateSnapshot> {
     service.get_agent_update_state().await.map_err(err)
 }
 
 #[tauri::command]
 pub async fn buddy_start_agent_updates(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     ids: Vec<String>,
     request_id: String,
 ) -> CmdResult<AgentUpdateSnapshot> {
@@ -78,7 +79,7 @@ pub async fn buddy_start_agent_updates(
 
 #[tauri::command]
 pub async fn buddy_list_cli_models(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     id: String,
     context: Option<ModelListContext>,
 ) -> CmdResult<AcpModelList> {
@@ -87,7 +88,7 @@ pub async fn buddy_list_cli_models(
 
 #[tauri::command]
 pub async fn buddy_list_local_agents(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     force: Option<bool>,
 ) -> CmdResult<Vec<LocalAgent>> {
     service
@@ -98,7 +99,7 @@ pub async fn buddy_list_local_agents(
 
 #[tauri::command]
 pub async fn buddy_configure_agent(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     id: String,
     config: AgentConfiguration,
 ) -> CmdResult<()> {
@@ -107,7 +108,7 @@ pub async fn buddy_configure_agent(
 
 #[tauri::command]
 pub async fn buddy_probe_local_agent(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     id: String,
 ) -> CmdResult<LocalAgent> {
     service.probe_local_agent(&id).await.map_err(err)
@@ -115,7 +116,7 @@ pub async fn buddy_probe_local_agent(
 
 #[tauri::command]
 pub async fn buddy_check_agent_updates(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     force: Option<bool>,
 ) -> CmdResult<Vec<LocalAgent>> {
     service
@@ -126,7 +127,7 @@ pub async fn buddy_check_agent_updates(
 
 #[tauri::command]
 pub async fn buddy_update_local_agents(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     ids: Vec<String>,
 ) -> CmdResult<Vec<AgentUpdateJob>> {
     service.update_local_agents(ids).await.map_err(err)
@@ -134,19 +135,19 @@ pub async fn buddy_update_local_agents(
 
 #[tauri::command]
 pub async fn buddy_get_agent_update_jobs(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
 ) -> CmdResult<Vec<AgentUpdateJob>> {
     service.get_agent_update_jobs().await.map_err(err)
 }
 
 #[tauri::command]
-pub async fn buddy_cancel_agent_updates(service: State<'_, BuddyCoreService>) -> CmdResult<()> {
+pub async fn buddy_cancel_agent_updates(service: State<'_, Arc<BuddyCoreService>>) -> CmdResult<()> {
     service.cancel_agent_updates().await.map_err(err)
 }
 
 #[tauri::command]
 pub async fn buddy_get_library_snapshot(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     force: Option<bool>,
 ) -> CmdResult<LibrarySnapshot> {
     Ok(service.get_library_snapshot(force.unwrap_or(false)).await)
@@ -154,7 +155,7 @@ pub async fn buddy_get_library_snapshot(
 
 #[tauri::command]
 pub async fn buddy_refresh_library(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     force: Option<bool>,
 ) -> CmdResult<LibrarySnapshot> {
     Ok(service.refresh_library(force.unwrap_or(false)).await)
@@ -162,7 +163,7 @@ pub async fn buddy_refresh_library(
 
 #[tauri::command]
 pub async fn buddy_import_library_skills(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     discovery_ids: Vec<String>,
 ) -> CmdResult<LibraryBatchResult> {
     Ok(service.import_library_skills(discovery_ids).await)
@@ -170,7 +171,7 @@ pub async fn buddy_import_library_skills(
 
 #[tauri::command]
 pub async fn buddy_set_library_skill_assignment(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     skill_id: String,
     target_id: String,
     enabled: bool,
@@ -182,7 +183,7 @@ pub async fn buddy_set_library_skill_assignment(
 
 #[tauri::command]
 pub async fn buddy_eject_library_skill(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     skill_id: String,
 ) -> CmdResult<LibraryOpResult> {
     Ok(service.eject_library_skill(&skill_id).await)
@@ -190,7 +191,7 @@ pub async fn buddy_eject_library_skill(
 
 #[tauri::command]
 pub async fn buddy_eject_library_server(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     server_id: String,
 ) -> CmdResult<LibraryOpResult> {
     Ok(service.eject_library_server(&server_id).await)
@@ -198,7 +199,7 @@ pub async fn buddy_eject_library_server(
 
 #[tauri::command]
 pub async fn buddy_add_library_server(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     name: String,
     raw: serde_json::Map<String, serde_json::Value>,
 ) -> CmdResult<LibraryOpResult> {
@@ -207,7 +208,7 @@ pub async fn buddy_add_library_server(
 
 #[tauri::command]
 pub async fn buddy_import_library_servers(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     discovery_ids: Vec<String>,
 ) -> CmdResult<LibraryBatchResult> {
     Ok(service.import_library_servers(discovery_ids).await)
@@ -215,7 +216,7 @@ pub async fn buddy_import_library_servers(
 
 #[tauri::command]
 pub async fn buddy_set_library_server_assignment(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     server_id: String,
     target_id: String,
     enabled: bool,
@@ -227,7 +228,7 @@ pub async fn buddy_set_library_server_assignment(
 
 #[tauri::command]
 pub async fn buddy_open_library_auth_guidance(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     target_id: String,
     server_name: String,
 ) -> CmdResult<AuthGuidanceResult> {
@@ -237,20 +238,20 @@ pub async fn buddy_open_library_auth_guidance(
 }
 
 #[tauri::command]
-pub async fn buddy_open_library_dir(service: State<'_, BuddyCoreService>) -> CmdResult<String> {
+pub async fn buddy_open_library_dir(service: State<'_, Arc<BuddyCoreService>>) -> CmdResult<String> {
     service.open_library_dir().await.map_err(err)
 }
 
 #[tauri::command]
 pub async fn buddy_open_library_backups_dir(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
 ) -> CmdResult<String> {
     service.open_library_backups_dir().await.map_err(err)
 }
 
 #[tauri::command]
 pub async fn buddy_ensure_library_acp_home(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     agent_id: String,
 ) -> CmdResult<EnsureAcpHomeResult> {
     service
@@ -259,24 +260,60 @@ pub async fn buddy_ensure_library_acp_home(
         .map_err(err)
 }
 
+fn cli_install_options(data_root: &std::path::Path) -> crate::buddy::cli_install::CliInstallerOptions {
+    crate::buddy::cli_install::CliInstallerOptions {
+        data_root: data_root.to_path_buf(),
+        app_exec_path: std::env::current_exe().ok(),
+        home_dir: dirs::home_dir().unwrap_or_else(|| std::path::PathBuf::from("/")),
+        path_env: std::env::var("PATH").unwrap_or_default(),
+        target_bin_dirs: Vec::new(),
+        update_shell_profile: true,
+    }
+}
+
 #[tauri::command]
-pub async fn buddy_check_health(service: State<'_, BuddyCoreService>) -> CmdResult<bool> {
+pub async fn buddy_cli_install_status(
+    service: State<'_, Arc<BuddyCoreService>>,
+) -> CmdResult<crate::buddy::cli_install::CliInstallStatus> {
+    Ok(crate::buddy::cli_install::get_cli_install_status(
+        &cli_install_options(&service.get_store().data_root),
+    ))
+}
+
+#[tauri::command]
+pub async fn buddy_cli_install(
+    service: State<'_, Arc<BuddyCoreService>>,
+) -> CmdResult<crate::buddy::cli_install::CliInstallStatus> {
+    crate::buddy::cli_install::install_buddy_cli(&cli_install_options(&service.get_store().data_root))
+        .map_err(|error| err(crate::buddy::service::ServiceError::Io(error)))
+}
+
+#[tauri::command]
+pub async fn buddy_cli_uninstall(
+    service: State<'_, Arc<BuddyCoreService>>,
+) -> CmdResult<crate::buddy::cli_install::CliInstallStatus> {
+    crate::buddy::cli_install::uninstall_buddy_cli(&cli_install_options(&service.get_store().data_root))
+        .map_err(|error| err(crate::buddy::service::ServiceError::Io(error)))
+}
+
+#[tauri::command]
+pub async fn buddy_check_health(service: State<'_, Arc<BuddyCoreService>>) -> CmdResult<bool> {
     Ok(service.check_health().await)
 }
 
 #[tauri::command]
-pub async fn buddy_bootstrap(service: State<'_, BuddyCoreService>) -> CmdResult<BootstrapResponse> {
+pub async fn buddy_bootstrap(service: State<'_, Arc<BuddyCoreService>>) -> CmdResult<BootstrapResponse> {
     service.bootstrap().await.map_err(err)
 }
 
 #[tauri::command]
-pub async fn buddy_get_tasks(service: State<'_, BuddyCoreService>) -> CmdResult<Vec<Task>> {
+pub async fn buddy_get_tasks(service: State<'_, Arc<BuddyCoreService>>) -> CmdResult<Vec<Task>> {
     Ok(service.get_tasks().await)
 }
 
 #[tauri::command]
 pub async fn buddy_get_task_detail(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     task_id: String,
     workspace_key: Option<String>,
 ) -> CmdResult<TaskDetail> {
@@ -288,7 +325,7 @@ pub async fn buddy_get_task_detail(
 
 #[tauri::command]
 pub async fn buddy_create_task(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     input: CreateTaskInput,
 ) -> CmdResult<CreateTaskResult> {
     service.create_task(input).await.map_err(err)
@@ -296,7 +333,7 @@ pub async fn buddy_create_task(
 
 #[tauri::command]
 pub async fn buddy_delete_task(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     task_id: String,
     workspace_key: Option<String>,
 ) -> CmdResult<()> {
@@ -308,7 +345,7 @@ pub async fn buddy_delete_task(
 
 #[tauri::command]
 pub async fn buddy_start_task(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     task_id: String,
     input: StartTaskInput,
 ) -> CmdResult<()> {
@@ -317,7 +354,7 @@ pub async fn buddy_start_task(
 
 #[tauri::command]
 pub async fn buddy_send_message(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     task_id: String,
     input: SendMessageInput,
 ) -> CmdResult<()> {
@@ -326,7 +363,7 @@ pub async fn buddy_send_message(
 
 #[tauri::command]
 pub async fn buddy_skip_countdown(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     task_id: String,
     input: CountdownInput,
 ) -> CmdResult<()> {
@@ -335,7 +372,7 @@ pub async fn buddy_skip_countdown(
 
 #[tauri::command]
 pub async fn buddy_pause_countdown(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     task_id: String,
     input: CountdownInput,
 ) -> CmdResult<()> {
@@ -344,7 +381,7 @@ pub async fn buddy_pause_countdown(
 
 #[tauri::command]
 pub async fn buddy_interrupt(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     task_id: String,
     workspace_key: Option<String>,
 ) -> CmdResult<()> {
@@ -356,7 +393,7 @@ pub async fn buddy_interrupt(
 
 #[tauri::command]
 pub async fn buddy_cancel_task(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     task_id: String,
     workspace_key: Option<String>,
 ) -> CmdResult<()> {
@@ -368,7 +405,7 @@ pub async fn buddy_cancel_task(
 
 #[tauri::command]
 pub async fn buddy_enqueue_instruction(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     task_id: String,
     workspace_key: String,
     content: String,
@@ -382,7 +419,7 @@ pub async fn buddy_enqueue_instruction(
 
 #[tauri::command]
 pub async fn buddy_dequeue_instruction(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     task_id: String,
     workspace_key: String,
     item_id: String,
@@ -395,7 +432,7 @@ pub async fn buddy_dequeue_instruction(
 
 #[tauri::command]
 pub async fn buddy_clear_instruction_queue(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     task_id: String,
     workspace_key: String,
 ) -> CmdResult<()> {
@@ -407,7 +444,7 @@ pub async fn buddy_clear_instruction_queue(
 
 #[tauri::command]
 pub async fn buddy_interrupt_and_insert(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     task_id: String,
     workspace_key: String,
     queue_item_id: String,
@@ -420,7 +457,7 @@ pub async fn buddy_interrupt_and_insert(
 
 #[tauri::command]
 pub async fn buddy_get_events(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     task_id: String,
     since: u64,
     workspace_key: Option<String>,
@@ -433,7 +470,7 @@ pub async fn buddy_get_events(
 
 #[tauri::command]
 pub async fn buddy_get_round_events(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     task_id: String,
     run_id: String,
     workspace_key: Option<String>,
@@ -453,7 +490,7 @@ pub async fn buddy_get_round_events(
 
 #[tauri::command]
 pub async fn buddy_get_task_stats(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     task_id: String,
     workspace_key: Option<String>,
 ) -> CmdResult<Option<TaskStats>> {
@@ -465,7 +502,7 @@ pub async fn buddy_get_task_stats(
 
 #[tauri::command]
 pub async fn buddy_update_global_settings(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     settings: GlobalSettings,
 ) -> CmdResult<GlobalSettings> {
     service.update_global_settings(&settings).await.map_err(err)
@@ -473,7 +510,7 @@ pub async fn buddy_update_global_settings(
 
 #[tauri::command]
 pub async fn buddy_git_status(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     repo_root: String,
 ) -> CmdResult<GitStatusResult> {
     Ok(service.git_status(&repo_root).await)
@@ -481,7 +518,7 @@ pub async fn buddy_git_status(
 
 #[tauri::command]
 pub async fn buddy_git_stage_all(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     repo_root: String,
 ) -> CmdResult<()> {
     service.git_stage_all(&repo_root).await.map_err(err)
@@ -489,7 +526,7 @@ pub async fn buddy_git_stage_all(
 
 #[tauri::command]
 pub async fn buddy_git_stage_files(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     repo_root: String,
     paths: Vec<String>,
 ) -> CmdResult<()> {
@@ -501,7 +538,7 @@ pub async fn buddy_git_stage_files(
 
 #[tauri::command]
 pub async fn buddy_git_commit_and_push(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     repo_root: String,
     message: String,
     remote: String,
@@ -516,7 +553,7 @@ pub async fn buddy_git_commit_and_push(
 
 #[tauri::command]
 pub async fn buddy_git_diff_for_commit_message(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     repo_root: String,
     paths: Option<Vec<String>>,
 ) -> CmdResult<String> {
@@ -527,7 +564,7 @@ pub async fn buddy_git_diff_for_commit_message(
 
 #[tauri::command]
 pub async fn buddy_git_file_diff(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     repo_root: String,
     file_path: String,
 ) -> CmdResult<String> {
@@ -536,7 +573,7 @@ pub async fn buddy_git_file_diff(
 
 #[tauri::command]
 pub async fn buddy_git_branches(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     repo_root: String,
 ) -> CmdResult<Vec<String>> {
     Ok(service.git_branches(&repo_root).await)
@@ -544,7 +581,7 @@ pub async fn buddy_git_branches(
 
 #[tauri::command]
 pub async fn buddy_git_checkout(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     repo_root: String,
     branch: String,
 ) -> CmdResult<()> {
@@ -553,7 +590,7 @@ pub async fn buddy_git_checkout(
 
 #[tauri::command]
 pub async fn buddy_git_create_branch(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     repo_root: String,
     branch: String,
 ) -> CmdResult<()> {
@@ -565,7 +602,7 @@ pub async fn buddy_git_create_branch(
 
 #[tauri::command]
 pub async fn buddy_git_push_availability(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     repo_root: String,
     remote: String,
 ) -> CmdResult<GitPushAvailability> {
@@ -577,7 +614,7 @@ pub async fn buddy_git_push_availability(
 
 #[tauri::command]
 pub async fn buddy_git_push(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     repo_root: String,
     remote: String,
 ) -> CmdResult<GitPushResult> {
@@ -594,7 +631,7 @@ pub struct GenerateCommitMessageResponse {
 
 #[tauri::command]
 pub async fn buddy_generate_commit_message(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     input: GenerateCommitMessageInput,
 ) -> CmdResult<GenerateCommitMessageResponse> {
     service
@@ -605,13 +642,13 @@ pub async fn buddy_generate_commit_message(
 }
 
 #[tauri::command]
-pub fn buddy_cancel_generate_commit_message(service: State<'_, BuddyCoreService>) {
+pub fn buddy_cancel_generate_commit_message(service: State<'_, Arc<BuddyCoreService>>) {
     service.cancel_generate_commit_message();
 }
 
 #[tauri::command]
 pub async fn buddy_test_launcher(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     actor: String,
     command: String,
     env: Option<HashMap<String, String>>,
@@ -626,14 +663,14 @@ pub async fn buddy_test_launcher(
 
 #[tauri::command]
 pub async fn buddy_detect_actor_models(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
 ) -> CmdResult<HashMap<String, Option<String>>> {
     service.detect_actor_models().await.map_err(err)
 }
 
 #[tauri::command]
 pub async fn buddy_list_acp_models(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     actor: String,
     cwd: Option<String>,
     context: Option<ModelListContext>,
@@ -646,7 +683,7 @@ pub async fn buddy_list_acp_models(
 
 #[tauri::command]
 pub async fn buddy_update_task_text(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     task_id: String,
     workspace_key: String,
     task_text: String,
@@ -659,7 +696,7 @@ pub async fn buddy_update_task_text(
 
 #[tauri::command]
 pub async fn buddy_update_task_launcher_model(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     task_id: String,
     workspace_key: String,
     actor: String,
@@ -673,7 +710,7 @@ pub async fn buddy_update_task_launcher_model(
 
 #[tauri::command]
 pub fn buddy_check_acp_global_adapters(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
 ) -> CmdResult<GlobalAcpAdaptersStatus> {
     Ok(service.check_acp_global_adapters())
 }
@@ -752,7 +789,7 @@ fn parse_clipboard_paths(text: &str) -> Vec<String> {
 /// preserved) and returns the absolute file path.
 #[tauri::command]
 pub async fn save_attachment_buffer(
-    service: State<'_, BuddyCoreService>,
+    service: State<'_, Arc<BuddyCoreService>>,
     task_id: String,
     workspace_key: String,
     name: String,

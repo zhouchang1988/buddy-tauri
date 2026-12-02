@@ -12,6 +12,8 @@ pub mod commands;
 pub mod menu;
 pub mod updater;
 
+use std::sync::Arc;
+
 use tauri::{Emitter, Manager};
 
 use buddy::events::BuddyEventBus;
@@ -41,13 +43,13 @@ pub fn run() {
             // (TS: `new BuddyCoreService({ events: buddyEvents })`).
             let events = BuddyEventBus::new();
             let notifier_app = app_handle.clone();
-            let service = BuddyCoreService::new(BuddyCoreServiceOptions {
+            let service = Arc::new(BuddyCoreService::new(BuddyCoreServiceOptions {
                 events: Some(events.clone()),
                 notifier_factory: Some(Box::new(move |store| {
                     create_task_notifier(notifier_app.clone(), store)
                 })),
                 ..Default::default()
-            });
+            }));
 
             let mut agent_inventory = service.agents().subscribe_inventory();
             let agent_emitter = app_handle.clone();
@@ -132,10 +134,14 @@ pub fn run() {
             if let Err(error) = tauri::async_runtime::block_on(service.initialize_agents()) {
                 eprintln!("[buddy] Agent initialization failed: {error}");
             }
+            buddy::cli_server::spawn_app_server(service.clone(), Some(events.clone()));
             app.manage(service);
             let agent_startup = app_handle.clone();
             tauri::async_runtime::spawn(async move {
-                agent_startup.state::<BuddyCoreService>().refresh_agents_on_startup().await;
+                agent_startup
+                    .state::<Arc<BuddyCoreService>>()
+                    .refresh_agents_on_startup()
+                    .await;
             });
 
             menu::setup_menu(app.handle())?;
@@ -204,6 +210,9 @@ pub fn run() {
             commands::buddy_open_library_dir,
             commands::buddy_open_library_backups_dir,
             commands::buddy_ensure_library_acp_home,
+            commands::buddy_cli_install_status,
+            commands::buddy_cli_install,
+            commands::buddy_cli_uninstall,
             commands::buddy_check_health,
             commands::buddy_bootstrap,
             commands::buddy_get_tasks,

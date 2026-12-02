@@ -2,12 +2,14 @@ import { AgentsSettings } from './settings/AgentsSettings'
 import { SkillsPage } from './library/SkillsPage'
 import { McpPage } from './library/McpPage'
 import { useEffect, useState, useMemo, useRef, useCallback, Fragment } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createPortal } from 'react-dom'
 import { HexColorPicker } from 'react-colorful'
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronDown, CircleArrowOutUpLeft, Command, CornerDownLeft, Delete, Monitor, Moon, Option, RotateCcw, Search, Space, Sun } from 'lucide-react'
 import { useTheme, ThemeMode } from '../hooks/useTheme'
 import { getThemesByType, getThemeById, BuddyTheme } from '../themes'
 import { useUpdateGlobalSettings, useTestLauncher, useAcpGlobalAdapters } from '../hooks/useBuddy'
+import { api } from '../lib/api'
 import type { TestLauncherResult, GlobalAcpAdaptersStatus } from '../shared/types'
 import { useLanguagePref, useSendShortcut, useT, TFunction } from '../hooks/useI18n'
 import { LANGUAGE_OPTIONS, LanguagePref, SendShortcut } from '../lib/i18n'
@@ -298,8 +300,72 @@ function GeneralSection() {
             />
           }
         />
+        <CliInstallRow />
       </SettingsList>
     </div>
+  )
+}
+
+function CliInstallRow() {
+  const t = useT()
+  const queryClient = useQueryClient()
+  const status = useQuery({
+    queryKey: ['cli-install'],
+    queryFn: () => api.cliInstallStatus()
+  })
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const installed = status.data?.installed === true
+  const details = [
+    t('settings.general.cli.desc'),
+    installed ? t('settings.general.cli.installed') : t('settings.general.cli.notInstalled'),
+    status.data?.commandPath ? t('settings.general.cli.commandPath', { path: status.data.commandPath }) : '',
+    status.data?.shellProfileUpdated && status.data.shellProfilePath
+      ? t('settings.general.cli.shellUpdated', { path: status.data.shellProfilePath })
+      : '',
+    error ? t('settings.general.cli.failed', { message: error }) : ''
+  ].filter(Boolean).join(' ')
+
+  const run = async (action: 'install' | 'uninstall') => {
+    setBusy(true)
+    setError(null)
+    try {
+      const next = action === 'install' ? await api.cliInstall() : await api.cliUninstall()
+      queryClient.setQueryData(['cli-install'], next)
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <SettingsRow
+      title={t('settings.general.cli.title')}
+      description={details}
+      right={
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void run('install')}
+            className="px-2 py-1 text-xs rounded-md border border-border bg-bg text-fg disabled:opacity-50"
+          >
+            {installed ? t('settings.general.cli.reinstall') : t('settings.general.cli.install')}
+          </button>
+          {installed && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void run('uninstall')}
+              className="px-2 py-1 text-xs rounded-md border border-border bg-bg text-fg disabled:opacity-50"
+            >
+              {t('settings.general.cli.uninstall')}
+            </button>
+          )}
+        </div>
+      }
+    />
   )
 }
 

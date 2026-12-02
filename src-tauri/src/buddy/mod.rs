@@ -3,6 +3,9 @@
 
 pub mod acp;
 pub mod agents;
+pub mod cli;
+pub mod cli_install;
+pub mod cli_server;
 pub mod coalesce;
 pub mod commit_message;
 pub mod defaults;

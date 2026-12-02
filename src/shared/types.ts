@@ -219,6 +219,15 @@ export interface Failure {
   event_file?: string
 }
 
+export interface CliInstallStatus {
+  installed: boolean
+  commandPath: string | null
+  wrapperPath: string
+  inPath: boolean
+  shellProfileUpdated?: boolean
+  shellProfilePath?: string | null
+}
+
 export interface HealthResponse {
   app: string
   version: string

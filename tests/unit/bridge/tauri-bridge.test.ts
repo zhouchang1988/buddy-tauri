@@ -74,6 +74,14 @@ describe('tauri-bridge', () => {
     invokeMock.mockResolvedValue(undefined)
     await window.buddy.cancelTask('task', 'workspace')
     expect(invokeMock).toHaveBeenCalledWith('buddy_cancel_task', { taskId: 'task', workspaceKey: 'workspace' })
+
+    invokeMock.mockResolvedValue({ installed: true, commandPath: '/usr/local/bin/buddy', wrapperPath: '/tmp/buddy', inPath: true })
+    await window.buddy.cliInstallStatus()
+    expect(invokeMock).toHaveBeenCalledWith('buddy_cli_install_status')
+    await window.buddy.cliInstall()
+    expect(invokeMock).toHaveBeenCalledWith('buddy_cli_install')
+    await window.buddy.cliUninstall()
+    expect(invokeMock).toHaveBeenCalledWith('buddy_cli_uninstall')
   })
 
   it('passes positional args as a camelCase args object', async () => {

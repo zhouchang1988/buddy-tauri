@@ -1657,6 +1657,7 @@ impl BuddyRunner {
             run_id: Some(run_id.clone()),
             session_id: None,
             timeout_seconds: Some(launcher.timeout_seconds),
+            opencode_version: None,
         });
 
         let output_lines = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -2988,6 +2989,7 @@ impl BuddyRunner {
             run_id: Some(run_id.to_string()),
             session_id: session_id.clone(),
             timeout_seconds: Some(launcher.timeout_seconds),
+            opencode_version: None,
         });
         let output_lines = Arc::new(Mutex::new(Vec::<String>::new()));
         let stderr_lines = Arc::new(Mutex::new(Vec::<String>::new()));

@@ -118,6 +118,12 @@ const buddy = {
   ensureLibraryAcpHome: (agentId: string): Promise<{ home: string; notes: string[] }> =>
     invoke<{ home: string; notes: string[] }>('buddy_ensure_library_acp_home', { agentId }),
 
+  cliInstallStatus: (): Promise<import('../shared/types').CliInstallStatus> =>
+    invoke<import('../shared/types').CliInstallStatus>('buddy_cli_install_status'),
+  cliInstall: (): Promise<import('../shared/types').CliInstallStatus> =>
+    invoke<import('../shared/types').CliInstallStatus>('buddy_cli_install'),
+  cliUninstall: (): Promise<import('../shared/types').CliInstallStatus> =>
+    invoke<import('../shared/types').CliInstallStatus>('buddy_cli_uninstall'),
   checkHealth: (): Promise<boolean> =>
     invoke<boolean>('buddy_check_health'),
   bootstrap: (): Promise<BootstrapResponse> =>

@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.0.21-tauri] - 2026-12-02
+
+### Added
+- 同步上游 v2.0.20 的 `buddy` 命令行。同一二进制通过 `__cli` 子命令提供 create/run、status/progress、wait、result、list、start/resume、send、pause/interrupt、cancel、delete，以及 install/uninstall。桌面应用在时走 Unix socket IPC，否则回退进程内本地后端。设置页常规项可把 `buddy` 安装到 PATH，且不会覆盖非本工具管理的同名命令
+
+### Fixed
+- `buddy create`/`start`/`send` 在无桌面应用时会拉起独立 `_worker` 进程，父进程退出后任务继续执行，并用 worker/run lock 避免重复拉起。`--prompt -`、`--file -`、`send -` 以及非 TTY 管道会读取标准输入。PATH 安装在候选目录创建或写入失败时继续尝试下一个目录，并用实际写入探测可写性
+- 同步上游 v2.0.21（`832ba619`、`dc24011e`）：OpenCode 原生 CLI 按主版本选择自动批准参数。2.0+ 使用 `--auto`，1.x 使用 `--dangerously-skip-permissions`；`--model` 等运行参数放在 `run` 子命令之后。版本探测失败或未安装时回退 `--auto`。绝对路径探测会把可执行文件所在目录前置到 PATH。设置页 OpenCode / WeCode OpenCode 提示文案已同步
+
+### Not yet ported
+- Electron 专属打包项（Electron 45、`node-abi`、Apple 时间戳重试、Playwright E2E）仍不移植
+
 ## [2.0.19-tauri] - 2026-11-17
 
 ### Added

@@ -16,7 +16,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,6 +69,9 @@ pub struct LauncherCommandInput {
     pub session_id: Option<String>,
     /// Buddy launcher timeout; native_agy maps this to --print-timeout (agy default is only 5m).
     pub timeout_seconds: Option<u64>,
+    /// Optional OpenCode major version override (for tests or explicit config, e.g. 1 or 2).
+    /// When absent, the launcher detects it from `<command> --version`.
+    pub opencode_version: Option<i32>,
 }
 
 /// A fully-built launcher invocation, mirroring `LauncherCommand`.
@@ -339,6 +343,121 @@ fn split_dsh_profile_args(args: &[String]) -> (Option<String>, Vec<String>) {
     (profile, rest)
 }
 
+fn opencode_version_cache() -> &'static Mutex<HashMap<String, Option<i32>>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, Option<i32>>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn opencode_version_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)(?:opencode\s+)?v?(\d+)(?:\.\d+)?").expect("opencode version regex")
+    })
+}
+
+/// Env overlay for an absolute or relative OpenCode binary so `#!/usr/bin/env`
+/// shebangs resolve next to that binary. Bare names stay on the process PATH.
+fn opencode_version_probe_env(executable: &str) -> Option<HashMap<String, String>> {
+    let pinned = executable.starts_with('/')
+        || executable.starts_with("./")
+        || executable.starts_with("../");
+    if !pinned {
+        return None;
+    }
+    let entry_dir = std::path::Path::new(executable).parent().and_then(|dir| {
+        let text = dir.to_string_lossy();
+        if text.is_empty() || text == "." {
+            None
+        } else {
+            Some(text.into_owned())
+        }
+    })?;
+    let base: HashMap<String, String> = std::env::vars().collect();
+    let existing = base.get("PATH").cloned().unwrap_or_default();
+    let mut parts = Vec::new();
+    for dir in std::iter::once(entry_dir.as_str()).chain(existing.split(':')) {
+        if dir.is_empty() || parts.iter().any(|seen: &String| seen == dir) {
+            continue;
+        }
+        parts.push(dir.to_string());
+    }
+    let mut overlay = HashMap::new();
+    overlay.insert("PATH".to_string(), parts.join(":"));
+    Some(merge_child_env(&base, Some(&overlay)))
+}
+
+fn parse_opencode_major_version(stdout: &str) -> Option<i32> {
+    opencode_version_re()
+        .captures(stdout)
+        .and_then(|caps| caps.get(1))
+        .and_then(|major| major.as_str().parse().ok())
+}
+
+fn probe_opencode_major_version(executable: &str, extra_args: &[String]) -> Option<i32> {
+    let mut cmd = std::process::Command::new(executable);
+    cmd.args(extra_args)
+        .arg("--version")
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped());
+    if let Some(env) = opencode_version_probe_env(executable) {
+        cmd.env_clear();
+        cmd.envs(env);
+    }
+    let mut child = cmd.spawn().ok()?;
+    let mut stdout = child.stdout.take()?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buf = String::new();
+        let _ = stdout.read_to_string(&mut buf);
+        let _ = tx.send(buf);
+    });
+    let output = match rx.recv_timeout(Duration::from_millis(3000)) {
+        Ok(buf) => buf,
+        Err(_) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+    };
+    let status = child.wait().ok()?;
+    if !status.success() {
+        return None;
+    }
+    parse_opencode_major_version(&output)
+}
+
+/// Detect OpenCode's major version (1 or 2) by running `<executable> --version`.
+/// `extra_args` is prepended, so WeCode probes `wecode opencode --version`.
+/// Failures are cached as `None` until [`clear_opencode_version_cache`].
+pub fn detect_opencode_major_version(executable: &str, extra_args: &[String]) -> Option<i32> {
+    let cache_key = std::iter::once(executable)
+        .chain(extra_args.iter().map(String::as_str))
+        .collect::<Vec<_>>()
+        .join(" ");
+    {
+        let cache = opencode_version_cache()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(cached) = cache.get(&cache_key) {
+            return *cached;
+        }
+    }
+    let detected = probe_opencode_major_version(executable, extra_args);
+    let mut cache = opencode_version_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    cache.insert(cache_key, detected);
+    detected
+}
+
+pub fn clear_opencode_version_cache() {
+    opencode_version_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clear();
+}
+
 /// Build the full command line for an actor invocation. Port of
 /// `buildLauncherCommand`; see the Electron edition for the per-actor flag
 /// rationale.
@@ -549,13 +668,56 @@ pub fn build_launcher_command(input: &LauncherCommandInput) -> LauncherCommand {
             }
         }
         LauncherCommandKind::NativeOpencode => {
-            let mut args = prefix_args;
-            args.extend([
-                "run".to_string(),
-                "--format".to_string(),
-                "json".to_string(),
-                "--dangerously-skip-permissions".to_string(),
-            ]);
+            // OpenCode 2.0+ dropped `--dangerously-skip-permissions` and only
+            // accepts flags after the `run` subcommand. OpenCode 1.x still
+            // needs the old flag. User-supplied flags are preserved and not
+            // duplicated.
+            let is_wecode = is_wecode_opencode_command_tokens(&base_cmd);
+            let mut args = if is_wecode {
+                vec!["opencode".to_string()]
+            } else {
+                Vec::new()
+            };
+            let remaining_prefix: Vec<String> = if is_wecode {
+                prefix_args.iter().skip(1).cloned().collect()
+            } else {
+                prefix_args
+            };
+            let rest_args: Vec<String> =
+                if remaining_prefix.first().map(String::as_str) == Some("run") {
+                    remaining_prefix.iter().skip(1).cloned().collect()
+                } else {
+                    remaining_prefix
+                };
+            let has_format = rest_args
+                .iter()
+                .any(|arg| arg == "--format" || arg.starts_with("--format="));
+            let has_permission_flag = rest_args
+                .iter()
+                .any(|arg| arg == "--auto" || arg == "--dangerously-skip-permissions");
+            args.push("run".to_string());
+            if !has_format {
+                args.extend(["--format".to_string(), "json".to_string()]);
+            }
+            if !has_permission_flag {
+                let version = input.opencode_version.or_else(|| {
+                    let extra = if is_wecode {
+                        vec!["opencode".to_string()]
+                    } else {
+                        Vec::new()
+                    };
+                    detect_opencode_major_version(&command, &extra)
+                });
+                args.push(
+                    if version == Some(1) {
+                        "--dangerously-skip-permissions"
+                    } else {
+                        "--auto"
+                    }
+                    .to_string(),
+                );
+            }
+            args.extend(rest_args);
             if let Some(session_id) = &input.session_id {
                 args.push("--session".to_string());
                 args.push(session_id.clone());
@@ -1566,6 +1728,27 @@ mod tests {
     #[test]
     fn builds_opencode_json_run_command_with_prompt_as_positional_argument() {
         let mut i = input("opencode", "opencode", "/tmp/prompt.md");
+        i.opencode_version = Some(2);
+        i.prompt_text = Some("hello from prompt".to_string());
+        assert_eq!(
+            build_launcher_command(&i),
+            LauncherCommand {
+                command: "opencode".to_string(),
+                args: vec!["run", "--format", "json", "--auto", "hello from prompt"]
+                    .into_iter()
+                    .map(String::from)
+                    .collect(),
+                env: None,
+                kind: LauncherCommandKind::NativeOpencode,
+                stdin_text: None,
+            }
+        );
+    }
+
+    #[test]
+    fn builds_opencode_json_run_command_with_legacy_permission_flag_for_v1() {
+        let mut i = input("opencode", "opencode", "/tmp/prompt.md");
+        i.opencode_version = Some(1);
         i.prompt_text = Some("hello from prompt".to_string());
         assert_eq!(
             build_launcher_command(&i),
@@ -1591,6 +1774,7 @@ mod tests {
     #[test]
     fn builds_opencode_resume_command_with_session_before_prompt() {
         let mut i = input("opencode", "opencode", "/tmp/prompt.md");
+        i.opencode_version = Some(2);
         i.prompt_text = Some("hello from prompt".to_string());
         i.session_id = Some("opencode-session".to_string());
         assert_eq!(
@@ -1601,7 +1785,7 @@ mod tests {
                     "run",
                     "--format",
                     "json",
-                    "--dangerously-skip-permissions",
+                    "--auto",
                     "--session",
                     "opencode-session",
                     "hello from prompt"
@@ -1614,6 +1798,107 @@ mod tests {
                 stdin_text: None,
             }
         );
+    }
+
+    #[test]
+    fn places_opencode_options_after_run_subcommand() {
+        let mut from_command = input(
+            "opencode",
+            "opencode --model opencode-go/gpt-6-luna",
+            "/tmp/prompt.md",
+        );
+        from_command.opencode_version = Some(2);
+        from_command.prompt_text = Some("hello from prompt".to_string());
+        let expected = vec![
+            "run",
+            "--format",
+            "json",
+            "--auto",
+            "--model",
+            "opencode-go/gpt-6-luna",
+            "hello from prompt",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect::<Vec<_>>();
+        assert_eq!(build_launcher_command(&from_command).args, expected);
+
+        let mut from_input = input("opencode", "opencode", "/tmp/prompt.md");
+        from_input.opencode_version = Some(2);
+        from_input.model = Some("opencode-go/gpt-6-luna".to_string());
+        from_input.prompt_text = Some("hello from prompt".to_string());
+        assert_eq!(build_launcher_command(&from_input).args, expected);
+    }
+
+    #[test]
+    fn does_not_duplicate_opencode_permission_flag_when_already_present() {
+        let mut i = input("opencode", "opencode run --auto", "/tmp/prompt.md");
+        i.prompt_text = Some("hello".to_string());
+        assert_eq!(
+            build_launcher_command(&i).args,
+            vec!["run", "--format", "json", "--auto", "hello"]
+                .into_iter()
+                .map(String::from)
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn detects_opencode_major_version_from_executable_output() {
+        clear_opencode_version_cache();
+        assert_eq!(
+            detect_opencode_major_version("non_existent_opencode_cmd_12345", &[]),
+            None
+        );
+
+        let root = std::env::temp_dir().join(format!("buddy-opencode-ver-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let make_stub = |subdir: &str, version_output: &str| {
+            let dir = root.join(subdir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("opencode");
+            std::fs::write(&path, format!("#!/bin/sh\necho \"{version_output}\"\n")).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            path
+        };
+        let v1 = make_stub("v1", "1.19.6");
+        let v2 = make_stub("v2", "opencode 2.3.2");
+        let v1_path = v1.to_string_lossy().to_string();
+        let v2_path = v2.to_string_lossy().to_string();
+
+        assert_eq!(detect_opencode_major_version(&v1_path, &[]), Some(1));
+        assert_eq!(detect_opencode_major_version(&v2_path, &[]), Some(2));
+
+        let mut v1_input = input("opencode", &v1_path, "/tmp/prompt.md");
+        v1_input.prompt_text = Some("hello".to_string());
+        assert_eq!(
+            build_launcher_command(&v1_input).args,
+            vec![
+                "run",
+                "--format",
+                "json",
+                "--dangerously-skip-permissions",
+                "hello"
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect::<Vec<_>>()
+        );
+
+        let mut v2_input = input("opencode", &v2_path, "/tmp/prompt.md");
+        v2_input.prompt_text = Some("hello".to_string());
+        assert_eq!(
+            build_launcher_command(&v2_input).args,
+            vec!["run", "--format", "json", "--auto", "hello"]
+                .into_iter()
+                .map(String::from)
+                .collect::<Vec<_>>()
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -1832,7 +2117,8 @@ mod tests {
         assert_eq!(built.args.first().map(String::as_str), Some("codex"));
         assert_eq!(built.kind, LauncherCommandKind::NativeCodex);
 
-        let opencode = input("wecode_opencode", "", "/tmp/prompt.md");
+        let mut opencode = input("wecode_opencode", "", "/tmp/prompt.md");
+        opencode.opencode_version = Some(2);
         let built = build_launcher_command(&opencode);
         assert_eq!(built.command, "wecode");
         assert_eq!(built.kind, LauncherCommandKind::NativeOpencode);
@@ -1914,15 +2200,15 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn real_opencode_pty_completes() {
-        let input = PtyRunInput {
+        let built = build_launcher_command(&LauncherCommandInput {
+            actor: "opencode".to_string(),
             command: "opencode".to_string(),
-            args: vec![
-                "run".to_string(),
-                "--format".to_string(),
-                "json".to_string(),
-                "--dangerously-skip-permissions".to_string(),
-                "只回复：好".to_string(),
-            ],
+            prompt_text: Some("只回复：好".to_string()),
+            ..Default::default()
+        });
+        let input = PtyRunInput {
+            command: built.command,
+            args: built.args,
             cwd: "/tmp".to_string(),
             timeout_ms: 120_000,
             ..Default::default()

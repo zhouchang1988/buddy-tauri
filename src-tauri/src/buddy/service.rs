@@ -186,6 +186,14 @@ impl BuddyCoreService {
         self.store.clone()
     }
 
+    pub async fn read_global_settings(&self) -> Result<GlobalSettings, ServiceError> {
+        Ok(self.store.read_global_settings().await?)
+    }
+
+    pub async fn reconcile_workspace(&self, workspace_key: &str) -> Result<(), ServiceError> {
+        Ok(self.coordinator.reconcile(workspace_key).await?)
+    }
+
     pub fn agents(&self) -> Arc<AgentManagementService> {
         self.agents.clone()
     }
@@ -1329,6 +1337,7 @@ async fn run_ping(
         run_id: Some(run_id.clone()),
         session_id: None,
         timeout_seconds: Some(ping_timeout_ms / 1000),
+        opencode_version: None,
     });
 
     let mut output_lines: Vec<String> = Vec::new();

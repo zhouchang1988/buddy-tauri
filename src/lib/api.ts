@@ -23,6 +23,9 @@ function buddy() {
 }
 
 export const api = {
+  cliInstallStatus: () => buddy().cliInstallStatus(),
+  cliInstall: () => buddy().cliInstall(),
+  cliUninstall: () => buddy().cliUninstall(),
   checkHealth: () => buddy().checkHealth(),
   bootstrap: () => buddy().bootstrap(),
   getTasks: () => buddy().getTasks(),
