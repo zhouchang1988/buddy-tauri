@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+- 同步上游未发布提交 `650b7a87`：Actor 输出和任务说明里的本地绝对路径、`file://`、Markdown 本地链接和 inline code 路径可点击，并用系统默认应用打开。版本号仍为 2.0.21
+
 ## [2.0.21-tauri] - 2026-12-02
 
 ### Added

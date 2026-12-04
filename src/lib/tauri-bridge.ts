@@ -217,6 +217,8 @@ const api = {
   },
   openInFinder: (path: string): Promise<void> =>
     openPath(path),
+  openPath: (filePath: string): Promise<void> =>
+    openPath(filePath),
   openExternal: (url: string): Promise<void> =>
     openUrl(url),
   onFullScreenChange: (callback: (isFullScreen: boolean) => void): (() => void) => {

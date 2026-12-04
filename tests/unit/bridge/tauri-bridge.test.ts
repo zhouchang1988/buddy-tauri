@@ -198,6 +198,9 @@ describe('tauri-bridge', () => {
   it('opens the item itself in Finder via openPath', async () => {
     await expect(window.api.openInFinder('/tmp/repo')).resolves.toBeUndefined()
     expect(openPathMock).toHaveBeenCalledWith('/tmp/repo')
+    openPathMock.mockClear()
+    await expect(window.api.openPath('/tmp/file.md')).resolves.toBeUndefined()
+    expect(openPathMock).toHaveBeenCalledWith('/tmp/file.md')
   })
 
   it('propagates openInFinder failures', async () => {
