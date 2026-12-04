@@ -46,5 +46,5 @@ tempfile = "3"
 
 [profile.release]
 panic = "unwind"
-lto = true
+lto = "thin"
 opt-level = "s"
