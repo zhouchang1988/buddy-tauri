@@ -6,8 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.0.23-tauri] - 2026-12-11
+
 ### Added
-- 同步上游未发布提交 `650b7a87`：Actor 输出和任务说明里的本地绝对路径、`file://`、Markdown 本地链接和 inline code 路径可点击，并用系统默认应用打开。版本号仍为 2.0.21
+- 同步上游 v2.0.22（`650b7a87`）：Actor 输出和任务说明里的本地绝对路径、`file://`、Markdown 本地链接和 inline code 路径可点击，并用系统默认应用打开
+
+### Changed
+- 版本号对齐上游 v2.0.23；上游主分支当前与 v2.0.23 一致，没有额外未发布提交需要同步
+
+### Not applicable
+- 上游 v2.0.23（`8434ef76`）仅修复 Electron 主窗口或 `webContents` 销毁后发送事件导致后台 ACP 轮次失败的问题。Tauri 版在 macOS 关窗时隐藏而非销毁窗口，事件通过 Tokio broadcast 隔离订阅者，所有前端 `emit` 均在独立任务中忽略发送错误并继续接收，因此不存在该 Electron 专属故障路径，无需改动运行时代码
 
 ## [2.0.21-tauri] - 2026-12-02
 
