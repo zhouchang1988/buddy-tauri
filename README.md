@@ -9,14 +9,15 @@
 > - 仓库：[davidhoo/buddy](https://github.com/davidhoo/buddy)
 > - 官网：https://davidhoo.github.io/buddy/
 
-Buddy 是一个双 AI Agent 协作编码的 macOS 桌面应用（两个 AI Actor 轮流工作，双确认结束）。本仓库是它的 **Tauri 2 移植实验版**：后端由 Node.js 主进程重写为 Rust，前端渲染代码原样复用，数据目录与原版兼容。
+Buddy 是一个支持单 Agent 独立执行和双 AI Agent 协作编码的 macOS 桌面应用。本仓库是它的 **Tauri 2 移植实验版**：后端由 Node.js 主进程重写为 Rust，前端渲染代码原样复用，数据目录与原版兼容。
 
 ## 特性
 
+- **Solo 独立执行**：新建任务时选择“无审查者”，单个 Agent 自行实现、检查并结束任务
 - **双 Actor 协作**：执行方实现代码，审查方检查修正，循环推进直到双方确认完成
 - **本机 Agent 动态发现**：Claude Code、Codex、Cursor CLI、Antigravity、OpenCode、Kimi Code、DeepSeek Harness、CodeBuddy，以及可用 ACP 驱动的其他 Agent
 - **Agent 与资源管理**：统一配置 CLI/ACP 和模型、检查并批量更新 Agent；在 Skills/MCP 资源库中发现、导入并按 Agent 分配扩展
-- **双确认结束**：双方均发出 `type=break` 才结束任务，单方 break 不终止
+- **按模式结束**：双 Actor 任务需双方均发出 `type=break`；Solo 任务由执行者单次 break 结束
 - **指令队列**：在 Actor 运行期间排队发送指令，轮次结束后自动执行
 - **Git 集成**：本地化 conventional commit 消息生成、变更查看、提交与推送
 - **23 套预设主题**：CSS 自定义属性驱动的主题引擎，支持自定义颜色
@@ -96,7 +97,7 @@ READY → RUNNING_{ACTOR} → (READY | PAUSED | DONE)
 ```
 
 - Actor 完成后直接启动下一轮（已移除倒计时机制）
-- 双方均 `type=break` → DONE
+- 双 Actor 任务：双方均 `type=break` → DONE；Solo 任务：执行者 `type=break` → DONE
 - 失败可恢复，连续失败达上限 → PAUSED
 - 应用重启时，`RUNNING_*` 状态的任务自动重置为 `PAUSED`
 

@@ -248,7 +248,7 @@ export const MessageBubble = memo(function MessageBubble({ entry, taskId, worksp
       : entry.role
 
   const noticeClass = isRoundNotice ? 'round-notice' : isHealthCheckFailed ? 'health-check-failed' : isHealthCheck ? 'health-check' : ''
-  const isTaskDone = isRoundNotice && meta.done_reason === 'dual_break_confirmed'
+  const isTaskDone = isRoundNotice && (meta.done_reason === 'dual_break_confirmed' || meta.done_reason === 'solo_break_confirmed')
   const taskDoneStats = isTaskDone ? (meta.stats as TaskStats | undefined) : undefined
 
   return (

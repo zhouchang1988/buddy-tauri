@@ -133,7 +133,7 @@ export interface TaskSettings {
   role_mode: string
   launchers: Record<string, Launcher>
   implementer_actor?: string
-  reviewer_actor?: string
+  reviewer_actor?: string | null
   max_consecutive_failures?: number
   seed_claude_session_id?: string
   seed_codex_thread_id?: string

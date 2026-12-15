@@ -6,7 +6,7 @@ This file provides guidance to AI agents (Codex, Claude Code, Kimi Code, etc.) w
 
 **Research experiment, not a stable product.** This repository exists to study **switching development stacks with AI-assisted coding** — having AI agents port a complete Electron app to Tauri 2 (Rust backend). It is experimental; functionality and quality are not guaranteed. For a reliable Buddy experience, use the original project: [davidhoo/buddy](https://github.com/davidhoo/buddy) (official site: https://davidhoo.github.io/buddy/).
 
-Buddy is a macOS desktop app that orchestrates **dual-AI-agent collaborative coding**. Two AI actors (implementer + reviewer) take turns on a task, and the loop ends when both actors confirm "break" (dual-break). Supported actors: Claude Code, Codex, Cursor CLI, Antigravity (agy), OpenCode, Kimi Code, DeepSeek Harness (dsh), CodeBuddy, plus discovered ACP-compatible agents and WeCode variants.
+Buddy is a macOS desktop app that orchestrates **solo or dual-AI-agent coding**. Dual tasks alternate an implementer and reviewer and end when both actors confirm "break" (dual-break). Solo tasks (`flow_policy: "solo"`, no reviewer) keep running the implementer and end on its first "break". Supported actors: Claude Code, Codex, Cursor CLI, Antigravity (agy), OpenCode, Kimi Code, DeepSeek Harness (dsh), CodeBuddy, plus discovered ACP-compatible agents and WeCode variants.
 
 This repository is the **Tauri 2 port** of the Electron edition. The backend is Rust (`src-tauri/src/`), ported module by module from the Electron main process; the renderer is reused verbatim. Data directories (`~/Library/Application Support/buddy/`) are byte-for-byte compatible with the Electron edition.
 
@@ -30,7 +30,7 @@ pnpm clean                  # Dry-run cleanup of build leftovers; `pnpm clean --
 
 The `tauri:build`/`dist*` scripts go through `scripts/build.sh`: on success it runs `scripts/clean.sh --yes` (keeps release binaries, `.app`, final `.dmg`; deletes `target/debug`, release intermediates, `rw.*.dmg`, DMG tooling and `dist/`). A failed build keeps everything; a refused cleanup only warns. `BUDDY_KEEP_BUILD_CACHE=1` skips the cleanup.
 
-Both test suites must stay green: `cargo test` (512 tests) **and** `pnpm test` (324 tests).
+Both test suites must stay green: `cargo test` (531 tests) **and** `pnpm test` (353 tests).
 
 ## Architecture
 
@@ -85,7 +85,7 @@ When adding a command: implement `#[tauri::command]` in `src-tauri/src/commands.
 | `session_insight.rs` | Reads model/token usage from actor CLI session stores (kimi `wire.jsonl`, opencode SQLite/JSON) |
 | `model_detect.rs` | Detects the effective model per actor from configs and CLI flags (incl. WeCode) |
 | `notifications.rs` | Desktop notifications via tauri-plugin-notification |
-| `acp/` | ACP (Agent Client Protocol) channel, port of upstream v2.0 `src/main/buddy/acp/`: wire types, stdio transport, client, model extract/apply/probe (`models.rs`), Codex home isolation (`codex_home.rs`), and adapter lookup / env / binary resolution (`agent_catalog.rs`). Wired into the runner: `launcher.protocol == "acp"` routes `execute_actor`/ping through `AcpClient` (session/new + session/load resume, per-task model, `buddy_propose_break` → dual-break, context-overflow session reset); the service exposes `list_acp_models` / `check_acp_global_adapters` / `update_task_launcher_model` and the ACP `test_launcher` path |
+| `acp/` | ACP (Agent Client Protocol) channel, port of upstream v2.0 `src/main/buddy/acp/`: wire types, stdio transport, client, model extract/apply/probe (`models.rs`), Codex home isolation (`codex_home.rs`), and adapter lookup / env / binary resolution (`agent_catalog.rs`). Wired into the runner: `launcher.protocol == "acp"` routes `execute_actor`/ping through `AcpClient` (session/new + session/load resume, per-task model, `buddy_propose_break` → solo/dual-break, context-overflow session reset); the service exposes `list_acp_models` / `check_acp_global_adapters` / `update_task_launcher_model` and the ACP `test_launcher` path |
 
 Plus at the crate root: `commands.rs` (72 `#[tauri::command]` handlers), `menu.rs` (native menu), `updater.rs` (tauri-plugin-updater flow), `lib.rs` (wiring).
 
@@ -103,7 +103,8 @@ READY → RUNNING_{ACTOR} → (READY | PAUSED | DONE)
                               PAUSED
 ```
 
-- **Dual-break**: Both actors must signal `type=break` for the task to reach DONE. Tracked via `pending_break` in state.
+- **Dual-break**: Both actors must signal `type=break` for a dual task to reach DONE. Tracked via `pending_break` in state.
+- **Solo**: With `flow_policy: "solo"`, only the implementer participates, `next_actor` stays on the implementer, health checks ping only that actor, and one `type=break` reaches DONE with reason `solo_break_confirmed`.
 - **Recovery**: On app restart, tasks stuck in `RUNNING_*` are reset to `PAUSED` by `recover_interrupted_runs()`.
 
 ### Data model (filesystem, no database)

@@ -8,7 +8,7 @@ use crate::buddy::cli_install::{
 };
 use crate::buddy::cli_server::{resolve_socket_path, rpc_call};
 use crate::buddy::paths::{canonical_repo_root, workspace_key_for_repo};
-use crate::buddy::prompts::{actor_display_name, implementer_actor, reviewer_actor};
+use crate::buddy::prompts::{actor_display_name, implementer_actor, is_solo_task, reviewer_actor};
 use crate::buddy::service::{BuddyCoreService, BuddyCoreServiceOptions};
 use crate::buddy::task_id::validate_task_id;
 use crate::buddy::types::{
@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const HELP: &str = "\
-Buddy CLI - 双 AI 协同编程编排工具
+Buddy CLI - 单 Agent / 双 AI 协同编程编排工具
 
 用法:
   buddy <命令> [选项]
@@ -60,6 +60,7 @@ Buddy CLI - 双 AI 协同编程编排工具
   -r, --repo <目录>            任务工作目录 / Git 仓库路径（默认当前目录）
   --implementer <actor>        执行者（默认: claude）
   --reviewer <actor>           审查者（默认: codex；若执行者为 codex 则默认 claude）
+  --solo                       单 Agent 模式，不配置审查者，执行者 break 后直接结束
   --implementer-model <模型>   覆盖执行者使用的模型 ID
   --reviewer-model <模型>      覆盖审查者使用的模型 ID
   --mode <immediate|queued>    执行模式：immediate 立即执行 / queued 排队执行（默认: immediate）
@@ -303,10 +304,15 @@ async fn run_inner(argv: &[String], io: &CliIo) -> Result<i32, String> {
                 None => derive_task_id(&prompt),
             };
             let implementer = flag_str(&parsed.flags, "implementer").unwrap_or("claude").to_string();
-            let reviewer = flag_str(&parsed.flags, "reviewer")
-                .map(str::to_string)
-                .unwrap_or_else(|| if implementer == "codex" { "claude".into() } else { "codex".into() });
-            if implementer == reviewer {
+            let solo = flag_bool(&parsed.flags, "solo");
+            let reviewer = if solo {
+                None
+            } else {
+                Some(flag_str(&parsed.flags, "reviewer")
+                    .map(str::to_string)
+                    .unwrap_or_else(|| if implementer == "codex" { "claude".into() } else { "codex".into() }))
+            };
+            if reviewer.as_deref() == Some(implementer.as_str()) {
                 return Err(format!("Implementer and reviewer must be different actors (both are \"{implementer}\")"));
             }
             let mode_raw = flag_str(&parsed.flags, "mode").unwrap_or("immediate");
@@ -317,7 +323,7 @@ async fn run_inner(argv: &[String], io: &CliIo) -> Result<i32, String> {
             };
             let repo = canonical_repo(flag_str(&parsed.flags, "repo").unwrap_or(""), &io.cwd);
             let global = backend.read_global_settings().await?;
-            let settings = build_task_settings(&global, &implementer, &reviewer, flag_str(&parsed.flags, "implementer-model"), flag_str(&parsed.flags, "reviewer-model"));
+            let settings = build_task_settings(&global, &implementer, reviewer.as_deref(), flag_str(&parsed.flags, "implementer-model"), flag_str(&parsed.flags, "reviewer-model"));
             let input = CreateTaskInput {
                 task_id,
                 repo_root: if repo.is_empty() { None } else { Some(repo) },
@@ -739,9 +745,11 @@ async fn resolve_context(flags: &HashMap<String, Flag>, io: &CliIo) -> Result<St
     Ok(flag_str(flags, "context").unwrap_or("").to_string())
 }
 
-fn build_task_settings(global: &GlobalSettings, implementer: &str, reviewer: &str, implementer_model: Option<&str>, reviewer_model: Option<&str>) -> HashMap<String, Value> {
+fn build_task_settings(global: &GlobalSettings, implementer: &str, reviewer: Option<&str>, implementer_model: Option<&str>, reviewer_model: Option<&str>) -> HashMap<String, Value> {
     let mut launchers = Map::new();
-    for (actor, model) in [(implementer, implementer_model), (reviewer, reviewer_model)] {
+    let actor_models = std::iter::once((implementer, implementer_model))
+        .chain(reviewer.map(|actor| (actor, reviewer_model)));
+    for (actor, model) in actor_models {
         let base = global.launchers.as_ref().and_then(|map| map.get(actor)).cloned().unwrap_or(Launcher {
             protocol: None,
             command: actor.to_string(),
@@ -761,7 +769,7 @@ fn build_task_settings(global: &GlobalSettings, implementer: &str, reviewer: &st
     let role_mode = if implementer == "codex" || implementer == "wecode_codex" { "codex_implements" } else { "claude_implements" };
     let value = json!({
         "protocol_version": global.protocol_version.clone().unwrap_or_else(|| "1".into()),
-        "flow_policy": "claude_then_codex",
+        "flow_policy": if reviewer.is_some() { "claude_then_codex" } else { "solo" },
         "role_mode": role_mode,
         "implementer_actor": implementer,
         "reviewer_actor": reviewer,
@@ -1351,7 +1359,7 @@ fn progress_summary(detail: &TaskDetail, stats: Option<crate::buddy::types::Task
         "round": detail.state.round,
         "next_actor": detail.state.next_actor,
         "implementer_actor": implementer_actor(&settings),
-        "reviewer_actor": reviewer_actor(&settings),
+        "reviewer_actor": if is_solo_task(&settings) { Value::Null } else { Value::String(reviewer_actor(&settings)) },
         "execution_mode": detail.state.execution_mode.map(|mode| match mode { ExecutionMode::Queued => "queued", ExecutionMode::Immediate => "immediate" }).unwrap_or("immediate"),
         "active_run": detail.state.active_run,
         "pending_break": detail.state.pending_break,
@@ -1367,7 +1375,11 @@ fn progress_summary(detail: &TaskDetail, stats: Option<crate::buddy::types::Task
 fn result_summary(detail: &TaskDetail, stats: Option<crate::buddy::types::TaskStats>, include_transcript: bool, timed_out: bool) -> Value {
     let settings = serde_json::to_value(&detail.settings).unwrap_or(json!({}));
     let implementer = implementer_actor(&settings);
-    let reviewer = reviewer_actor(&settings);
+    let reviewer = if is_solo_task(&settings) {
+        None
+    } else {
+        Some(reviewer_actor(&settings))
+    };
     let done_reason = detail.events.iter().rev().find(|event| event.event_type == "task.done").and_then(|event| event.payload.get("reason")).and_then(Value::as_str).map(str::to_string);
     let mut outputs = Map::new();
     for entry in &detail.transcript {
@@ -1384,9 +1396,9 @@ fn result_summary(detail: &TaskDetail, stats: Option<crate::buddy::types::TaskSt
         }));
     }
     let impl_text = outputs.get(&implementer).and_then(|v| v.get("content")).and_then(Value::as_str).unwrap_or("");
-    let rev_text = outputs.get(&reviewer).and_then(|v| v.get("content")).and_then(Value::as_str).unwrap_or("");
+    let rev_text = reviewer.as_ref().and_then(|actor| outputs.get(actor)).and_then(|v| v.get("content")).and_then(Value::as_str).unwrap_or("");
     let final_output = if !impl_text.is_empty() && !rev_text.is_empty() {
-        format!("[{}]\n{impl_text}\n\n[{}]\n{rev_text}", actor_display_name(&implementer), actor_display_name(&reviewer))
+        format!("[{}]\n{impl_text}\n\n[{}]\n{rev_text}", actor_display_name(&implementer), actor_display_name(reviewer.as_deref().unwrap_or("")))
     } else if !impl_text.is_empty() {
         impl_text.to_string()
     } else if !rev_text.is_empty() {
@@ -1659,6 +1671,30 @@ mod tests {
         ], root.path()).await;
         assert_eq!(code, 1);
         assert!(serde_json::from_str::<Value>(&stdout).unwrap()["error"].as_str().unwrap().contains("different actors"));
+    }
+
+    #[tokio::test]
+    async fn creates_solo_task_without_reviewer() {
+        let root = tempfile::tempdir().unwrap();
+        let (code, stdout, _) = invoke(&[
+            "create", "--data-root", root.path().to_str().unwrap(), "--local", "--no-start",
+            "--task-id", "solo-cli", "--prompt", "Work independently", "--implementer", "kimi",
+            "--solo", "--json",
+        ], root.path()).await;
+        assert_eq!(code, 0, "{stdout}");
+        let created: Value = serde_json::from_str(&stdout).unwrap();
+        let store = BuddyStore::new(root.path());
+        let detail = store
+            .get_task_detail("solo-cli", created["workspace_key"].as_str().unwrap())
+            .await
+            .unwrap();
+        assert_eq!(detail.settings.flow_policy, "solo");
+        assert_eq!(detail.settings.implementer_actor.as_deref(), Some("kimi"));
+        assert_eq!(detail.settings.reviewer_actor, None);
+        assert_eq!(detail.state.next_actor, "kimi");
+
+        let summary = result_summary(&detail, None, false, false);
+        assert_eq!(summary["reviewer_actor"], Value::Null);
     }
 
     #[tokio::test]

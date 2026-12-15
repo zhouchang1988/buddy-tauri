@@ -2334,6 +2334,16 @@ fn default_task_settings(
     overrides: Option<&HashMap<String, Value>>,
 ) -> Value {
     let normalized_global = normalize_global_settings(Some(global_settings));
+    let explicit_solo = overrides
+        .and_then(|settings| settings.get("reviewer_actor"))
+        .map(|reviewer| {
+            reviewer.is_null()
+                || reviewer
+                    .as_str()
+                    .map(|actor| actor.trim().is_empty())
+                    .unwrap_or(false)
+        })
+        .unwrap_or(false);
     let global_launchers = normalized_global.launchers.clone().unwrap_or_default();
     let coerced = coerce_launcher_overrides(
         overrides.and_then(|o| o.get("launchers")),
@@ -2499,6 +2509,10 @@ fn default_task_settings(
             }
             map.insert(key.clone(), value.clone());
         }
+    }
+    if explicit_solo {
+        map.insert("flow_policy".to_string(), Value::from("solo"));
+        map.insert("reviewer_actor".to_string(), Value::Null);
     }
     Value::Object(map)
 }
@@ -2839,6 +2853,36 @@ mod tests {
         }
         assert!(detail.state.countdown.is_none());
         assert!(detail.state.last_error.is_none());
+    }
+
+    #[tokio::test]
+    async fn explicit_null_reviewer_creates_solo_task() {
+        let root = TempDir::new().unwrap();
+        let store = store(&root);
+        let settings = HashMap::from([
+            ("implementer_actor".to_string(), json!("kimi")),
+            ("reviewer_actor".to_string(), Value::Null),
+        ]);
+
+        let created = store
+            .create_task(CreateTaskInput {
+                task_id: "solo".to_string(),
+                repo_root: Some("/tmp/repo".to_string()),
+                task_text: None,
+                context_text: None,
+                settings: Some(settings),
+                execution_mode: None,
+            })
+            .await
+            .unwrap();
+        let detail = store
+            .get_task_detail("solo", &created.workspace_key)
+            .await
+            .unwrap();
+
+        assert_eq!(detail.settings.flow_policy, "solo");
+        assert_eq!(detail.settings.reviewer_actor, None);
+        assert_eq!(detail.state.next_actor, "kimi");
     }
 
     // --- buddy-store.test.ts: loads tasks and task detail -------------------

@@ -426,6 +426,38 @@ describe('CreateTaskModal actor models', () => {
   })
 })
 
+describe('CreateTaskModal solo mode', () => {
+  it('allows creating a task without a reviewer and omits reviewer settings', () => {
+    const { onCreate } = renderModal()
+    const reviewerSelect = screen.getByRole('combobox', { name: 'modal.create.reviewer modal.create.agent' })
+    expect(within(reviewerSelect).getByRole('option', { name: 'modal.create.noReviewer' })).toBeInTheDocument()
+
+    fireEvent.change(reviewerSelect, { target: { value: '__solo__' } })
+    expect(reviewerSelect).toHaveValue('__solo__')
+    expect(screen.queryByLabelText('modal.create.reviewer modal.create.model')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('modal.create.reviewerSession')).not.toBeInTheDocument()
+    expect(screen.queryByText('modal.create.sameActorError')).not.toBeInTheDocument()
+
+    fireEvent.change(screen.getByPlaceholderText('modal.create.taskNamePlaceholder'), {
+      target: { value: 'solo-task' }
+    })
+    fireEvent.click(screen.getByRole('button', { name: /modal.create.submit/ }))
+
+    expect(onCreate).toHaveBeenCalledTimes(1)
+    expect(onCreate.mock.calls[0][3]).toMatchObject({
+      flow_policy: 'solo',
+      implementer_actor: 'claude',
+      reviewer_actor: null,
+      seed_actor_sessions: {}
+    })
+    expect(onCreate.mock.calls[0][3].seed_codex_thread_id).toBeUndefined()
+
+    fireEvent.change(reviewerSelect, { target: { value: 'codex' } })
+    expect(screen.getByLabelText('modal.create.reviewer modal.create.model')).toBeInTheDocument()
+    expect(screen.getByLabelText('modal.create.reviewerSession')).toBeInTheDocument()
+  })
+})
+
 describe('CreateTaskModal advanced options', () => {
   it('hides session IDs by default and preserves entered IDs through collapse and submit', () => {
     const { onCreate } = renderModal()

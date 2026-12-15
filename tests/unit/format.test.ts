@@ -1,5 +1,22 @@
 import { describe, it, expect } from 'vitest'
-import { decodeUnicodeEscapes, decodeErrorText, eventPayloadSummary, formatDuration, buildSessionResumeCommand, modelOptionLabel } from '../../src/lib/format'
+import { decodeUnicodeEscapes, decodeErrorText, eventPayloadSummary, formatDuration, buildSessionResumeCommand, modelOptionLabel, taskActors } from '../../src/lib/format'
+import type { TaskSettings } from '../../src/shared/types'
+
+describe('taskActors', () => {
+  it('keeps dual-agent participants by default', () => {
+    expect(taskActors(null).participants).toEqual(['claude', 'codex'])
+  })
+
+  it('returns only the implementer for solo tasks', () => {
+    const settings = {
+      flow_policy: 'solo',
+      role_mode: 'claude_implements',
+      implementer_actor: 'kimi',
+      reviewer_actor: null
+    } as TaskSettings
+    expect(taskActors(settings)).toEqual({ impl: 'kimi', rev: '', participants: ['kimi'] })
+  })
+})
 
 describe('buildSessionResumeCommand', () => {
   it('builds per-actor resume commands', () => {

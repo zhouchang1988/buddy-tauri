@@ -45,6 +45,7 @@ pub const ACTOR_WECODE_CLAUDE: &str = "wecode_claude";
 pub const ACTOR_WECODE_CODEX: &str = "wecode_codex";
 pub const ACTOR_WECODE_OPENCODE: &str = "wecode_opencode";
 pub const ROLE_MODE_CODEX_IMPL: &str = "codex_implements";
+pub const FLOW_POLICY_SOLO: &str = "solo";
 
 pub const BUDDY_MESSAGE_PROTOCOL: &str = r#"## Buddy Message Protocol
 
@@ -72,6 +73,29 @@ Rules:
 ## Dual confirmation
 
 When one actor signals `type=break`, the task does NOT end immediately. The other actor must also confirm with `type=break` before the task transitions to DONE. If the other actor responds with `type=chat` instead, the break request is withdrawn and work continues."#;
+
+pub const SOLO_BUDDY_MESSAGE_PROTOCOL: &str = r#"## Buddy Message Protocol
+
+Your output is parsed by the buddy orchestrator. Wrap your response in the following JSON structure:
+
+```json
+{
+  "type": "chat",
+  "content": "your response text here"
+}
+```
+
+- **type=chat**: Normal continuation. You continue with another turn.
+- **type=break**: End the task immediately and transition to DONE.
+
+Rules:
+- Always output valid JSON matching this structure.
+- Output the JSON as your **final text response** - do NOT use shell commands (echo, printf, etc.) to output it. The orchestrator reads your text output, not command output.
+- Output raw JSON only - do NOT wrap it in a Markdown code block, and do NOT add any text before or after the JSON.
+- Avoid unescaped double quotes inside `content`; use single quotes or escape them.
+- Use `type=break` when the task is fully completed, you are blocked and need human input, or continuing would be counterproductive.
+- Use `type=chat` for all normal responses.
+- The `content` field contains your actual response (markdown is fine)."#;
 
 #[derive(Debug, Clone, Default)]
 pub struct BuildActorPromptInput {
@@ -137,8 +161,13 @@ pub fn build_actor_prompt(input: &BuildActorPromptInput) -> String {
     let settings = input.settings.as_ref().unwrap_or(&empty);
     let context_hash = hash_text(&input.context_text);
     let context_sent = state.get("context_sent").and_then(Value::as_object);
-    let pending_break = state.get("pending_break").filter(|v| js_truthy(v));
-    let break_rejected_by = state.get("break_rejected_by").filter(|v| js_truthy(v));
+    let solo = is_solo_task(settings);
+    let pending_break = state
+        .get("pending_break")
+        .filter(|v| !solo && js_truthy(v));
+    let break_rejected_by = state
+        .get("break_rejected_by")
+        .filter(|v| !solo && js_truthy(v));
     let implementer = implementer_actor(settings);
     let reviewer = reviewer_actor(settings);
     let is_implementer = input.actor == implementer;
@@ -147,7 +176,9 @@ pub fn build_actor_prompt(input: &BuildActorPromptInput) -> String {
     } else {
         &implementer
     };
-    let role_label = if is_implementer {
+    let role_label = if solo {
+        "solo implementer (单 Agent 执行者)"
+    } else if is_implementer {
         "implementer (执行者)"
     } else {
         "reviewer (审查者)"
@@ -160,7 +191,9 @@ pub fn build_actor_prompt(input: &BuildActorPromptInput) -> String {
         input.actor.clone(),
         String::new(),
         "## Role".to_string(),
-        if is_implementer {
+        if solo {
+            "- Your role: **Solo implementer (单 Agent 执行者)**. You are responsible for completing the task independently, including writing code, reviewing your work, executing changes, running tests, and reporting progress.\n- There is no reviewer. Do not request a review or hand off to another actor.".to_string()
+        } else if is_implementer {
             format!(
                 "- Your role: **Implementer (执行者)**. You are responsible for writing code, executing changes, running tests, and reporting progress.\n- Reviewer: **{other}** ({name}).",
                 other = other_actor,
@@ -174,7 +207,11 @@ pub fn build_actor_prompt(input: &BuildActorPromptInput) -> String {
             )
         },
         String::new(),
-        BUDDY_MESSAGE_PROTOCOL.to_string(),
+        if solo {
+            SOLO_BUDDY_MESSAGE_PROTOCOL.to_string()
+        } else {
+            BUDDY_MESSAGE_PROTOCOL.to_string()
+        },
         String::new(),
         "## Task".to_string(),
         task_text.to_string(),
@@ -294,6 +331,8 @@ pub fn build_actor_prompt(input: &BuildActorPromptInput) -> String {
         parts.push(format!(
             "You are the {role_label}. Your previous break request was rejected by {rejected_name}, who made changes. Review their changes carefully. Only confirm with `type=break` if you agree the changes are correct and the task is complete."
         ));
+    } else if solo {
+        parts.push("You are the solo implementer (单 Agent 执行者). Continue the implementation work independently. Review and verify your own changes. Report changed files, what you did, and blockers.".to_string());
     } else if is_implementer {
         parts.push("You are the implementer (执行者). Continue the implementation work. Report changed files, what you did, and blockers.".to_string());
     } else {
@@ -358,6 +397,7 @@ pub fn runtime_settings_lines(
     };
     let implementer = implementer_actor(settings);
     let is_implementer = actor == implementer;
+    let solo = is_solo_task(settings);
     let mut lines = vec![
         format!(
             "- Current total round: {}",
@@ -365,7 +405,9 @@ pub fn runtime_settings_lines(
         ),
         format!(
             "- Current actor role: {}",
-            if is_implementer {
+            if solo {
+                "Solo implementer (单 Agent 执行者)"
+            } else if is_implementer {
                 "Implementer (执行者)"
             } else {
                 "Reviewer (审查者)"
@@ -384,7 +426,9 @@ pub fn runtime_settings_lines(
         format!(
             "- Next actor after this turn: {} ({})",
             next_actor(actor, settings),
-            if is_implementer {
+            if solo {
+                "Solo implementer"
+            } else if is_implementer {
                 "Reviewer"
             } else {
                 "Implementer"
@@ -500,12 +544,19 @@ pub fn detect_human_language(
 
 pub fn next_actor(actor: &str, settings: &Value) -> String {
     let implementer = implementer_actor(settings);
+    if is_solo_task(settings) {
+        return implementer;
+    }
     let reviewer = reviewer_actor(settings);
     if actor == implementer {
         reviewer
     } else {
         implementer
     }
+}
+
+pub fn is_solo_task(settings: &Value) -> bool {
+    settings.get("flow_policy").and_then(Value::as_str) == Some(FLOW_POLICY_SOLO)
 }
 
 pub fn implementer_actor(settings: &Value) -> String {
@@ -675,6 +726,29 @@ mod tests {
         assert!(prompt.contains("Automatic rounds remaining in this window: 7"));
         assert!(prompt.contains("Next actor after this turn: codex"));
         assert!(prompt.contains("Continue the implementation work"));
+    }
+
+    #[test]
+    fn solo_prompt_uses_single_actor_protocol_and_self_handoff() {
+        let mut input = base_input("kimi");
+        input.settings = Some(json!({
+            "flow_policy": "solo",
+            "role_mode": "claude_implements",
+            "implementer_actor": "kimi",
+            "reviewer_actor": null,
+            "launchers": {}
+        }));
+        input.state = Some(json!({ "round": 2, "rounds_in_window": 2 }));
+        let prompt = build_actor_prompt(&input);
+
+        assert!(prompt.contains("Solo implementer"));
+        assert!(prompt.contains("There is no reviewer"));
+        assert!(prompt.contains("End the task immediately and transition to DONE"));
+        assert!(!prompt.contains("## Dual confirmation"));
+        assert!(!prompt.contains("Reviewer:"));
+        assert!(prompt.contains("Next actor after this turn: kimi (Solo implementer)"));
+        assert!(prompt.contains("Review and verify your own changes"));
+        assert_eq!(next_actor("kimi", input.settings.as_ref().unwrap()), "kimi");
     }
 
     #[test]

@@ -2,7 +2,7 @@
 //! Port of `src/main/buddy/runner.ts` from the Electron edition.
 //!
 //! State machine: READY → RUNNING_{ACTOR} → (READY | PAUSED | DONE) / FAILED,
-//! with dual-break termination (both actors must signal `type=break`),
+//! with solo termination or dual-break termination (both actors must signal `type=break`),
 //! consecutive-failure limiting, compact (context-window) session resets,
 //! upgrade auto-retries, connectivity health checks (PINGING), countdown
 //! pause/skip, and instruction-queue draining between rounds.
@@ -37,8 +37,8 @@ use crate::buddy::parsers::{
 };
 use crate::buddy::prompts::{
     actor_display_name, build_actor_prompt, build_ping_prompt, hash_text,
-    implementer_actor as resolve_implementer_actor, next_actor as next_actor_for_settings,
-    BuildActorPromptInput, TranscriptRow,
+    implementer_actor as resolve_implementer_actor, is_solo_task,
+    next_actor as next_actor_for_settings, BuildActorPromptInput, TranscriptRow,
 };
 use crate::buddy::queue_coordinator::QueueTaskRunner;
 use crate::buddy::store::{BuddyStore, EventInput, StoreError};
@@ -577,8 +577,8 @@ impl BuddyRunner {
         }
 
         // Health check: on first start (round 0, no sessions, no prior health
-        // check), ping both actors. Skipped when an explicit actor is requested
-        // or in test mode. Re-runs when the previous attempt failed
+        // check), ping every participating actor. Skipped when an explicit actor
+        // is requested or in test mode. Re-runs when the previous attempt failed
         // connectivity (FAILED + health_check).
         if self.execute_launchers
             && input.actor.is_none()
@@ -586,6 +586,7 @@ impl BuddyRunner {
         {
             let settings_value = serde_json::to_value(&detail.settings)?;
             let implementer = resolve_implementer_actor(&settings_value);
+            let solo = is_solo_task(&settings_value);
             let reviewer = next_actor_for_settings(&implementer, &settings_value);
             // Clear the stale failed health_check result so the retry can re-trigger.
             self.store
@@ -611,7 +612,7 @@ impl BuddyRunner {
                     task_id,
                     &workspace_key,
                     &implementer,
-                    &reviewer,
+                    if solo { None } else { Some(reviewer.as_str()) },
                     Some(health_abort),
                 )
                 .await;
@@ -649,6 +650,15 @@ impl BuddyRunner {
                     detail.state.next_actor.clone()
                 }
             });
+        if detail.settings.flow_policy == "solo" {
+            let settings_value = serde_json::to_value(&detail.settings)?;
+            let implementer = resolve_implementer_actor(&settings_value);
+            if actor != implementer {
+                return Err(RunnerError::msg(format!(
+                    "Solo tasks can only run the implementer: {implementer}"
+                )));
+            }
+        }
         let status = match actor.as_str() {
             "claude" => TaskStatus::RunningClaude,
             "codex" => TaskStatus::RunningCodex,
@@ -1771,7 +1781,7 @@ impl BuddyRunner {
         }
     }
 
-    /// `runHealthCheck`: ping implementer + reviewer concurrently, then either
+    /// `runHealthCheck`: ping all participating actors concurrently, then either
     /// transition to READY and hand back the implementer start as a follow-up
     /// (trampolined by `start_task`), or fail the task. Returns the run id the
     /// TS original fabricates for the health check plus the follow-up start.
@@ -1780,10 +1790,13 @@ impl BuddyRunner {
         task_id: &str,
         workspace_key: &str,
         implementer: &str,
-        reviewer: &str,
+        reviewer: Option<&str>,
         abort: Option<Arc<AtomicBool>>,
     ) -> Result<(String, Option<StartTaskInput>), RunnerError> {
-        let actors = vec![implementer.to_string(), reviewer.to_string()];
+        let actors = std::iter::once(implementer)
+            .chain(reviewer)
+            .map(str::to_string)
+            .collect::<Vec<_>>();
         let mut pending_results = HashMap::new();
         for actor in &actors {
             pending_results.insert(actor.clone(), "pending".to_string());
@@ -1841,12 +1854,18 @@ impl BuddyRunner {
             })
             .await?;
 
-        // TS: Promise.allSettled over both pings (concurrent).
-        let (first, second) = tokio::join!(
-            self.execute_ping(task_id, workspace_key, &actors[0], abort.clone()),
-            self.execute_ping(task_id, workspace_key, &actors[1], abort.clone())
-        );
-        let ping_results = [first, second];
+        let ping_results = if actors.len() == 2 {
+            let (first, second) = tokio::join!(
+                self.execute_ping(task_id, workspace_key, &actors[0], abort.clone()),
+                self.execute_ping(task_id, workspace_key, &actors[1], abort.clone())
+            );
+            vec![first, second]
+        } else {
+            vec![
+                self.execute_ping(task_id, workspace_key, &actors[0], abort.clone())
+                    .await,
+            ]
+        };
         if abort
             .as_ref()
             .map(|flag| flag.load(Ordering::SeqCst))
@@ -2190,7 +2209,7 @@ impl BuddyRunner {
     /// JSON-RPC channel instead of a streaming CLI: initialize, `session/load`
     /// with `session/new` fallback, auto permission mode, per-task model via
     /// `applyAcpSessionModel`, then a streaming `session/prompt` whose
-    /// `buddy_propose_break` tool feeds the dual-break state machine through
+    /// `buddy_propose_break` tool feeds the solo/dual-break state machine through
     /// `completeActor`. Context-window overflow resets the session and retries
     /// (compact retries), like the CLI path; user interrupts return quietly.
     async fn execute_acp_actor(
@@ -3344,7 +3363,7 @@ impl BuddyRunner {
     }
 
     /// `completeActor`: record the round, advance the state machine
-    /// (dual-break, round window), and produce the auto-advance follow-up
+    /// (solo/dual break, round window), and produce the auto-advance follow-up
     /// start (executed by the `start_task` trampoline, not recursively).
     #[allow(clippy::too_many_arguments)]
     async fn complete_actor(
@@ -3399,6 +3418,7 @@ impl BuddyRunner {
         let detail = self.store.get_task_detail(task_id, workspace_key).await?;
         let global_settings = self.store.read_global_settings().await?;
         let settings_value = serde_json::to_value(&detail.settings)?;
+        let solo = is_solo_task(&settings_value);
         let next_actor = next_actor_for_settings(actor, &settings_value);
         let round = detail.state.round + 1;
         let rounds_in_window = detail.state.rounds_in_window.unwrap_or(0) + 1;
@@ -3412,13 +3432,15 @@ impl BuddyRunner {
         let pending_break = detail.state.pending_break.clone();
         let is_break = matches!(message, BuddyMessage::Break { .. });
         let break_confirmed = is_break
-            && pending_break
-                .as_ref()
-                .and_then(|p| p.actor.as_deref())
-                .map(|a| a != actor)
-                .unwrap_or(false);
+            && (solo
+                || pending_break
+                    .as_ref()
+                    .and_then(|p| p.actor.as_deref())
+                    .map(|a| a != actor)
+                    .unwrap_or(false));
         let break_pending = is_break && !break_confirmed;
-        let break_rejected = !is_break
+        let break_rejected = !solo
+            && !is_break
             && pending_break
                 .as_ref()
                 .and_then(|p| p.actor.as_deref())
@@ -3428,8 +3450,8 @@ impl BuddyRunner {
             .as_deref()
             .map(|q| !q.is_empty())
             .unwrap_or(false);
-        // Dual-break lands in DONE only after the task's Buddy-owned services
-        // are stopped; queued instructions keep the task running without
+        // A confirmed break lands in DONE only after the task's Buddy-owned
+        // services are stopped; queued instructions keep the task running without
         // cleanup (TS `cleanupServices` in completeActor).
         let cleaned = if !break_confirmed || has_queued_instructions {
             true
@@ -3627,23 +3649,30 @@ impl BuddyRunner {
             let first_actor = pending_break
                 .as_ref()
                 .and_then(|p| p.actor.clone())
-                .unwrap_or_default();
+                .unwrap_or_else(|| actor.to_string());
+            let done_reason = if solo {
+                "solo_break_confirmed"
+            } else {
+                "dual_break_confirmed"
+            };
             if has_queued_instructions {
                 let mut meta = Map::new();
                 meta.insert("kind".to_string(), Value::from("round_notice"));
                 meta.insert("round".to_string(), Value::from(round));
-                self.store
-                    .append_transcript(
-                        task_id,
-                        workspace_key,
-                        "system",
-                        &format!(
-                            "{} 和 {} 均确认当前阶段完成，但指令队列中仍有待执行指令，继续执行。",
-                            actor_display_name(&first_actor),
-                            actor_display_name(actor)
-                        ),
-                        meta,
+                let notice = if solo {
+                    format!(
+                        "{} 确认当前阶段完成，但指令队列中仍有待执行指令，继续执行。",
+                        actor_display_name(actor)
                     )
+                } else {
+                    format!(
+                        "{} 和 {} 均确认当前阶段完成，但指令队列中仍有待执行指令，继续执行。",
+                        actor_display_name(&first_actor),
+                        actor_display_name(actor)
+                    )
+                };
+                self.store
+                    .append_transcript(task_id, workspace_key, "system", &notice, meta)
                     .await?;
                 // Fall through to auto-start logic (skip duplicate actor.finished).
             } else {
@@ -3651,38 +3680,39 @@ impl BuddyRunner {
                 let mut meta = Map::new();
                 meta.insert("kind".to_string(), Value::from("round_notice"));
                 meta.insert("round".to_string(), Value::from(round));
-                meta.insert(
-                    "done_reason".to_string(),
-                    Value::from("dual_break_confirmed"),
-                );
+                meta.insert("done_reason".to_string(), Value::from(done_reason));
                 if let Some(stats) = &task_stats {
                     meta.insert("stats".to_string(), serde_json::to_value(stats)?);
                 }
-                self.store
-                    .append_transcript(
-                        task_id,
-                        workspace_key,
-                        "system",
-                        &format!(
-                            "{} 和 {} 均确认任务完成，任务结束。",
-                            actor_display_name(&first_actor),
-                            actor_display_name(actor)
-                        ),
-                        meta,
+                let notice = if solo {
+                    format!("{} 确认任务完成，任务结束。", actor_display_name(actor))
+                } else {
+                    format!(
+                        "{} 和 {} 均确认任务完成，任务结束。",
+                        actor_display_name(&first_actor),
+                        actor_display_name(actor)
                     )
+                };
+                self.store
+                    .append_transcript(task_id, workspace_key, "system", &notice, meta)
                     .await?;
+                let mut done_payload = payload(serde_json::json!({
+                    "reason": done_reason,
+                    "round": round,
+                }));
+                if solo {
+                    done_payload.insert("actor".to_string(), Value::from(actor));
+                } else {
+                    done_payload.insert("first_actor".to_string(), Value::from(first_actor.clone()));
+                    done_payload.insert("second_actor".to_string(), Value::from(actor));
+                }
                 self.store
                     .append_task_event(
                         task_id,
                         workspace_key,
                         EventInput {
                             event_type: "task.done".to_string(),
-                            payload: payload(serde_json::json!({
-                                "reason": "dual_break_confirmed",
-                                "first_actor": first_actor,
-                                "second_actor": actor,
-                                "round": round,
-                            })),
+                            payload: done_payload,
                             ..Default::default()
                         },
                     )
@@ -3692,9 +3722,9 @@ impl BuddyRunner {
                         .notify_task_done(
                             task_id,
                             workspace_key,
-                            "dual_break_confirmed",
+                            done_reason,
                             Some(&first_actor),
-                            Some(actor),
+                            if solo { None } else { Some(actor) },
                         )
                         .await;
                 }
@@ -4488,7 +4518,7 @@ fn can_start_from(status: &TaskStatus) -> bool {
 }
 
 /// `needsHealthCheck`: a fresh task (round 0, no sessions, no clean prior
-/// health check) must ping both actors before the first run.
+/// health check) must ping all participating actors before the first run.
 pub fn needs_health_check(state: &TaskState, settings: &TaskSettings) -> bool {
     if state.round > 0 {
         return false;
@@ -4519,6 +4549,9 @@ pub fn needs_health_check(state: &TaskState, settings: &TaskSettings) -> bool {
         }
     });
     let impl_session = session_id_for_actor(&implementer, state, Some(settings));
+    if settings.flow_policy == "solo" {
+        return impl_session.is_none();
+    }
     let rev_session = session_id_for_actor(&reviewer, state, Some(settings));
     impl_session.is_none() && rev_session.is_none()
 }
@@ -5911,6 +5944,211 @@ printf '%s\n' '{"type":"result","subtype":"success","session_id":"cursor-chat-12
             .transcript
             .iter()
             .any(|t| t.role == "cursor" && t.content == "cursor final"));
+    }
+
+    #[tokio::test]
+    async fn solo_chat_rounds_continue_with_the_same_actor() {
+        let root = TempDir::new().unwrap();
+        let fake = write_fake(root.path(), "solo-chat.sh", CHAT_ACTOR).await;
+        let store = Arc::new(BuddyStore::new(root.path()));
+        patch_global_settings(&store, json!({ "max_rounds": 2 })).await;
+        let created = create_demo_task(
+            &store,
+            &root,
+            settings_map(&[
+                ("flow_policy", json!("solo")),
+                ("implementer_actor", json!("claude")),
+                ("reviewer_actor", Value::Null),
+                (
+                    "launchers",
+                    json!({ "claude": { "command": fake, "env": {}, "timeout_seconds": 5 } }),
+                ),
+            ]),
+        )
+        .await;
+        let runner = live_runner(&store);
+
+        runner
+            .start_task(
+                "demo",
+                StartTaskInput {
+                    workspace_key: Some(created.workspace_key.clone()),
+                    actor: Some("claude".to_string()),
+                    message: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        let detail = store
+            .get_task_detail("demo", &created.workspace_key)
+            .await
+            .unwrap();
+        assert_eq!(detail.state.status, TaskStatus::Paused);
+        assert_eq!(detail.state.round, 2);
+        assert_eq!(detail.state.next_actor, "claude");
+        let starts = detail
+            .events
+            .iter()
+            .filter(|event| event.event_type == "actor.started")
+            .collect::<Vec<_>>();
+        assert_eq!(starts.len(), 2);
+        assert!(starts.iter().all(|event| event.actor.as_deref() == Some("claude")));
+    }
+
+    #[tokio::test]
+    async fn solo_break_reaches_done_without_another_actor() {
+        let root = TempDir::new().unwrap();
+        let fake = write_fake(root.path(), "solo-break.sh", BREAK_ACTOR).await;
+        let store = Arc::new(BuddyStore::new(root.path()));
+        let created = create_demo_task(
+            &store,
+            &root,
+            settings_map(&[
+                ("flow_policy", json!("solo")),
+                ("implementer_actor", json!("claude")),
+                ("reviewer_actor", Value::Null),
+                (
+                    "launchers",
+                    json!({ "claude": { "command": fake, "env": {}, "timeout_seconds": 5 } }),
+                ),
+            ]),
+        )
+        .await;
+        let runner = live_runner(&store);
+
+        runner
+            .start_task(
+                "demo",
+                StartTaskInput {
+                    workspace_key: Some(created.workspace_key.clone()),
+                    actor: Some("claude".to_string()),
+                    message: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        let detail = store
+            .get_task_detail("demo", &created.workspace_key)
+            .await
+            .unwrap();
+        assert_eq!(detail.state.status, TaskStatus::Done);
+        assert_eq!(detail.state.round, 1);
+        assert_eq!(detail.state.next_actor, "claude");
+        assert!(detail.state.pending_break.is_none());
+        assert_eq!(detail.transcript.len(), 2);
+        assert_eq!(
+            detail.transcript[1].content,
+            "Claude Code 确认任务完成，任务结束。"
+        );
+        let done = detail
+            .events
+            .iter()
+            .find(|event| event.event_type == "task.done")
+            .unwrap();
+        assert_eq!(done.payload.get("reason"), Some(&json!("solo_break_confirmed")));
+        assert_eq!(done.payload.get("actor"), Some(&json!("claude")));
+        assert!(done.payload.get("first_actor").is_none());
+        assert_eq!(
+            detail
+                .events
+                .iter()
+                .filter(|event| event.event_type == "actor.started")
+                .count(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn solo_rejects_non_participating_actor() {
+        let root = TempDir::new().unwrap();
+        let store = Arc::new(BuddyStore::new(root.path()));
+        let created = create_demo_task(
+            &store,
+            &root,
+            settings_map(&[
+                ("flow_policy", json!("solo")),
+                ("implementer_actor", json!("claude")),
+                ("reviewer_actor", Value::Null),
+            ]),
+        )
+        .await;
+        let runner = live_runner(&store);
+
+        let error = runner
+            .start_task(
+                "demo",
+                StartTaskInput {
+                    workspace_key: Some(created.workspace_key.clone()),
+                    actor: Some("codex".to_string()),
+                    message: None,
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("only run the implementer: claude"));
+        let state = store
+            .read_task_state("demo", &created.workspace_key)
+            .await
+            .unwrap();
+        assert_eq!(state.status, TaskStatus::Ready);
+        assert_eq!(state.round, 0);
+    }
+
+    #[tokio::test]
+    async fn solo_health_check_pings_only_the_implementer() {
+        let root = TempDir::new().unwrap();
+        let implementer = write_fake(root.path(), "solo-health.sh", CHAT_ACTOR).await;
+        let reviewer = write_fake(root.path(), "unused-reviewer.sh", FAILING_ACTOR).await;
+        let store = Arc::new(BuddyStore::new(root.path()));
+        patch_global_settings(&store, json!({ "max_rounds": 1 })).await;
+        let created = create_demo_task(
+            &store,
+            &root,
+            settings_map(&[
+                ("flow_policy", json!("solo")),
+                ("implementer_actor", json!("claude")),
+                ("reviewer_actor", Value::Null),
+                (
+                    "launchers",
+                    json!({
+                        "claude": { "command": implementer, "env": {}, "timeout_seconds": 5 },
+                        "codex": { "command": reviewer, "env": {}, "timeout_seconds": 5 }
+                    }),
+                ),
+            ]),
+        )
+        .await;
+        let runner = live_runner(&store);
+
+        runner
+            .start_task(
+                "demo",
+                StartTaskInput {
+                    workspace_key: Some(created.workspace_key.clone()),
+                    actor: None,
+                    message: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        let detail = store
+            .get_task_detail("demo", &created.workspace_key)
+            .await
+            .unwrap();
+        let started = detail
+            .events
+            .iter()
+            .find(|event| event.event_type == "health_check.started")
+            .unwrap();
+        assert_eq!(started.payload.get("actors"), Some(&json!(["claude"])));
+        assert!(!detail.events.iter().any(|event| {
+            event.event_type.starts_with("health_check.actor")
+                && event.actor.as_deref() == Some("codex")
+        }));
+        assert_eq!(detail.state.round, 1);
     }
 
     #[tokio::test]
@@ -7469,6 +7707,17 @@ exit 0
         assert!(!needs_health_check(&state, &health_settings(json!({}))));
     }
 
+    #[test]
+    fn solo_health_check_ignores_legacy_reviewer_sessions() {
+        let state = health_state(json!({ "codex_thread_id": "old-reviewer-session" }));
+        let settings = health_settings(json!({
+            "flow_policy": "solo",
+            "implementer_actor": "claude",
+            "reviewer_actor": null
+        }));
+        assert!(needs_health_check(&state, &settings));
+    }
+
     // -----------------------------------------------------------------------
     // Upgrade-exit detection (upstream buddy-upgrade-retry.test.ts)
     // -----------------------------------------------------------------------
@@ -8210,6 +8459,54 @@ done
             .unwrap();
         assert_eq!(detail.state.status, TaskStatus::Done);
         assert!(event_types(&detail).contains(&"task.done"));
+    }
+
+    #[tokio::test]
+    async fn acp_solo_break_reaches_done_without_second_actor() {
+        let root = TempDir::new().unwrap();
+        let fake = write_fake(root.path(), "fake-acp-solo.sh", &acp_break_fake_body()).await;
+        let store = Arc::new(BuddyStore::new(root.path()));
+        patch_global_settings(&store, json!({ "max_rounds": 10 })).await;
+        let created = create_demo_task(
+            &store,
+            &root,
+            settings_map(&[
+                ("flow_policy", json!("solo")),
+                ("implementer_actor", json!("opencode")),
+                ("reviewer_actor", Value::Null),
+                ("launchers", acp_launcher_override(&fake, json!({}))),
+            ]),
+        )
+        .await;
+        let runner = live_runner(&store);
+
+        runner
+            .start_task(
+                "demo",
+                StartTaskInput {
+                    workspace_key: Some(created.workspace_key.clone()),
+                    actor: Some("opencode".to_string()),
+                    message: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        let detail = store
+            .get_task_detail("demo", &created.workspace_key)
+            .await
+            .unwrap();
+        assert_eq!(detail.state.status, TaskStatus::Done);
+        assert_eq!(detail.state.round, 1);
+        assert!(detail.state.pending_break.is_none());
+        assert_eq!(
+            detail
+                .events
+                .iter()
+                .filter(|event| event.event_type == "actor.started")
+                .count(),
+            1
+        );
     }
 
     /// Fake that streams thinking + tool call + text before completing.

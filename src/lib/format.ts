@@ -195,8 +195,9 @@ export function taskActors(settings: TaskSettings | null | undefined): {
 } {
   const s = settings || ({} as TaskSettings)
   const impl = (s.implementer_actor as Actor) || (s.role_mode === 'codex_implements' ? 'codex' : 'claude')
-  const rev = (s.reviewer_actor as Actor) || (s.role_mode === 'codex_implements' ? 'claude' : 'codex')
-  return { impl, rev, participants: [impl, rev] }
+  const solo = s.flow_policy === 'solo'
+  const rev = solo ? '' : (s.reviewer_actor as Actor) || (s.role_mode === 'codex_implements' ? 'claude' : 'codex')
+  return { impl, rev, participants: solo ? [impl] : [impl, rev] }
 }
 
 // 各 actor CLI 在终端交互式恢复会话时的参数形式，与

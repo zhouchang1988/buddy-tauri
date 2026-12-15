@@ -300,7 +300,7 @@ impl AcpClient {
 
         let break_tool = json!({
             "name": "buddy_propose_break",
-            "description": "Call this tool when you believe the task is complete, verified, or ready for reviewer break confirmation.",
+            "description": "Call this tool when you believe the task is complete and verified.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -925,7 +925,7 @@ mod tests {
             prompt_req["params"]["prompt"],
             json!([{"type": "text", "text": "Hello agent"}])
         );
-        // The dual-break tool is always appended.
+        // The break tool is always appended.
         let tools = prompt_req["params"]["tools"].as_array().unwrap();
         assert_eq!(tools.len(), 1);
         assert_eq!(tools[0]["name"], json!("buddy_propose_break"));

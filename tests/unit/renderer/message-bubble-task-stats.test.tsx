@@ -59,6 +59,27 @@ describe('MessageBubble completed task stats', () => {
     expect(html).toContain('1,108,736')
   })
 
+  it('treats a solo break as task completion', () => {
+    mocks.useTaskStats.mockReturnValue({ data: stats(42) })
+    const entry: TranscriptEntry = {
+      role: 'system',
+      content: 'Kimi Code 确认任务完成，任务结束。',
+      ts: '2026-08-11T10:57:57.000Z',
+      meta: {
+        kind: 'round_notice',
+        done_reason: 'solo_break_confirmed',
+        stats: stats(0)
+      }
+    }
+
+    const html = renderToStaticMarkup(
+      <MessageBubble entry={entry} onViewChanges={vi.fn()} />
+    )
+
+    expect(html).toContain('42')
+    expect(html).toContain('Changed files')
+  })
+
   it('falls back to the persisted snapshot when recomputation has no data', () => {
     mocks.useTaskStats.mockReturnValue({ data: null })
     const entry: TranscriptEntry = {

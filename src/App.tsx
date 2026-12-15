@@ -816,6 +816,8 @@ export default function App() {
   )
 }
 
+const NO_REVIEWER = '__solo__'
+
 export function CreateTaskModal({
   onClose,
   onCreate,
@@ -839,6 +841,7 @@ export function CreateTaskModal({
   const [reviewer, setReviewer] = useState<Actor>(() => {
     try { return (localStorage.getItem('buddy.lastReviewer') as Actor) || 'codex' } catch { return 'codex' }
   })
+  const [isSolo, setIsSolo] = useState(false)
   const [implementerSession, setImplementerSession] = useState('')
   const [reviewerSession, setReviewerSession] = useState('')
   const [implementerModel, setImplementerModel] = useState(() => {
@@ -950,7 +953,7 @@ export function CreateTaskModal({
 
   // Both protocols use the same picker. Key requests by launcher context so
   // switching agents or protocols cannot display another launcher's models.
-  const selectedActors = [...new Set([implementer, reviewer])]
+  const selectedActors = [...new Set(isSolo ? [implementer] : [implementer, reviewer])]
   const actorModelLists = useQueries({
     queries: selectedActors.map(actor => {
       const agent = localAgents?.find(a => a.id === actor)
@@ -997,12 +1000,12 @@ export function CreateTaskModal({
   const taskIdError = taskIdValidation.reason !== null && taskId.trim()
     ? t('modal.create.taskNameError')
     : null
-  const sameActorError = implementer === reviewer
+  const sameActorError = !isSolo && implementer === reviewer
   const modelValid = (actor: Actor, value: string) => {
     const models = modelsFor(actor).data?.models ?? []
     return !isAcpActor(actor) || !value || value === '__native__' || models.length === 0 || models.some(m => m.id === value)
   }
-  const canSubmit = taskIdValidation.reason === null && !sameActorError && availableActors.includes(implementer) && availableActors.includes(reviewer) && modelValid(implementer,implementerModel) && modelValid(reviewer,reviewerModel)
+  const canSubmit = taskIdValidation.reason === null && !sameActorError && availableActors.includes(implementer) && (isSolo || availableActors.includes(reviewer)) && modelValid(implementer,implementerModel) && (isSolo || modelValid(reviewer,reviewerModel))
 
   const seedFor = (actor: Actor, session: string): Record<string, string> => {
     const value = session.trim()
@@ -1016,16 +1019,18 @@ export function CreateTaskModal({
     if (!canSubmit) return
     try {
       localStorage.setItem(modelMemoryKey('implementer',implementer,globalSettings || {}),implementerModel || '__native__')
-      localStorage.setItem(modelMemoryKey('reviewer',reviewer,globalSettings || {}),reviewerModel || '__native__')
+      if (!isSolo) {
+        localStorage.setItem(modelMemoryKey('reviewer',reviewer,globalSettings || {}),reviewerModel || '__native__')
+        localStorage.setItem('buddy.lastReviewer', reviewer)
+        localStorage.setItem('buddy.lastReviewerModel', reviewerModel)
+      }
       localStorage.setItem('buddy.lastImplementer', implementer)
-      localStorage.setItem('buddy.lastReviewer', reviewer)
       localStorage.setItem('buddy.lastImplementerModel', implementerModel)
-      localStorage.setItem('buddy.lastReviewerModel', reviewerModel)
     } catch {}
     const launcherFor = (actor: Actor): Launcher => {
       const { protocol, launcher: resolved } = effectiveLaunchFor(actor)
       const launcher = normalizeLauncher(actor, resolved ? { ...resolved, protocol } : { protocol })
-      const selected = actor === implementer ? implementerModel : actor === reviewer ? reviewerModel : ''
+      const selected = actor === implementer ? implementerModel : !isSolo && actor === reviewer ? reviewerModel : ''
       if (selected && selected !== '__native__') {
         return { ...launcher, model: selected }
       }
@@ -1033,15 +1038,17 @@ export function CreateTaskModal({
     }
     const settings: Record<string, unknown> = {
       protocol_version: normalizedGlobalSettings.protocol_version ?? '1',
-      flow_policy: 'claude_then_codex',
+      flow_policy: isSolo ? 'solo' : 'claude_then_codex',
       role_mode: implementer === 'codex' || implementer === 'wecode_codex' ? 'codex_implements' : 'claude_implements',
       implementer_actor: implementer,
-      reviewer_actor: reviewer,
-      seed_actor_sessions: Object.fromEntries([[implementer,implementerSession.trim()],[reviewer,reviewerSession.trim()]].filter(([,value])=>!!value)),
+      reviewer_actor: isSolo ? null : reviewer,
+      seed_actor_sessions: Object.fromEntries(isSolo
+        ? [[implementer,implementerSession.trim()]].filter(([,value])=>!!value)
+        : [[implementer,implementerSession.trim()],[reviewer,reviewerSession.trim()]].filter(([,value])=>!!value)),
       max_consecutive_failures: normalizedGlobalSettings.max_consecutive_failures ?? 10,
       launchers: Object.fromEntries(availableActors.map(a => [a, launcherFor(a as Actor)])),
       ...seedFor(implementer, implementerSession),
-      ...seedFor(reviewer, reviewerSession)
+      ...(isSolo ? {} : seedFor(reviewer, reviewerSession))
     }
     onCreate(taskIdValidation.value, taskText, repoRoot.trim(), settings, attachments.length > 0 ? attachments : undefined, executionMode)
   }
@@ -1055,7 +1062,7 @@ export function CreateTaskModal({
     }
   }
 
-  const actorOptions: Actor[] = [...new Set([...availableActors,implementer,reviewer])]
+  const actorOptions: Actor[] = [...new Set([...availableActors,implementer,...(isSolo ? [] : [reviewer])])]
   const standardActors: Actor[] = actorOptions.filter(a => !a.startsWith('wecode_'))
   const internalActors: Actor[] = actorOptions.filter(a => a.startsWith('wecode_'))
 
@@ -1066,13 +1073,16 @@ export function CreateTaskModal({
         value={value}
         onChange={(e) => {
           const actor = e.target.value
-          const remembered = readModelMemory(role, actor, globalSettings || {})
-          if (role === 'implementer') setImplementerModel(remembered)
-          else setReviewerModel(remembered)
+          if (actor !== NO_REVIEWER) {
+            const remembered = readModelMemory(role, actor, globalSettings || {})
+            if (role === 'implementer') setImplementerModel(remembered)
+            else setReviewerModel(remembered)
+          }
           onChange(actor)
         }}
         className="w-full appearance-none pl-3 pr-7 py-1.5 border border-border rounded-lg focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent bg-bg text-xs"
       >
+        {role === 'reviewer' && <option value={NO_REVIEWER}>{t('modal.create.noReviewer')}</option>}
         <optgroup label={t('modal.create.standardAgents')}>
           {standardActors.map(a => (
             <option key={a} value={a} disabled={!availableActors.includes(a)}>{actorName(a)}</option>
@@ -1315,8 +1325,15 @@ export function CreateTaskModal({
             <div>
               <label className="block text-xs font-medium text-fg-secondary mb-1">{t('modal.create.reviewer')}</label>
               <div className="flex gap-2">
-                {actorSelect(reviewer, setReviewer, 'reviewer')}
-                {modelSelect(reviewer, reviewerModel, setReviewerModel, t('modal.create.reviewer'))}
+                {actorSelect(isSolo ? NO_REVIEWER : reviewer, (actor) => {
+                  if (actor === NO_REVIEWER) {
+                    setIsSolo(true)
+                  } else {
+                    setReviewer(actor)
+                    setIsSolo(false)
+                  }
+                }, 'reviewer')}
+                {!isSolo && modelSelect(reviewer, reviewerModel, setReviewerModel, t('modal.create.reviewer'))}
               </div>
             </div>
           </div>
@@ -1349,7 +1366,7 @@ export function CreateTaskModal({
                   className="w-full px-3 py-1.5 border border-border rounded-lg focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent bg-bg font-mono text-xs"
                 />
               </div>
-              <div>
+              {!isSolo && <div>
                 <label htmlFor="create-task-reviewer-session" className="block text-xs font-medium text-fg-secondary mb-1">{t('modal.create.reviewerSession')}</label>
                 <input
                   id="create-task-reviewer-session"
@@ -1359,7 +1376,7 @@ export function CreateTaskModal({
                   placeholder={t('modal.create.sessionPlaceholder')}
                   className="w-full px-3 py-1.5 border border-border rounded-lg focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent bg-bg font-mono text-xs"
                 />
-              </div>
+              </div>}
             </div>
           </div>
         </div>
